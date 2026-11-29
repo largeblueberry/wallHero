@@ -1,0 +1,414 @@
+<!doctype html>
+<!--
+  🏰 요새 화면 시안 (단계 2.5 UI 분리 논의용)
+  - 게임 코드와 무관한 디자인 시안. 데이터는 전부 예시.
+  - PC: 이 파일을 브라우저로 열고 F12 → 모바일 모드(412×915)로 보면 폰과 같다.
+  - 폰: npm run dev 후 같은 Wi-Fi에서 http://<PC주소>:5173/mockups/fortress.html
+-->
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>요새 화면 시안 · wallHero</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #12121a; --panel: #1c1c28; --card: #232332; --card2: #2a2a3c; --line: #34344a;
+    --text: #ececf4; --sub: #a4a4b8; --dim: #74748a;
+    --gold: #ffd34d; --blue: #4a8cff; --green: #5ccf6a; --purple: #b06cff; --red: #e05a4a; --cyan: #5ef2ff;
+    --accent: #3b5bdb;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0a0a10; color: var(--text);
+    font-family: system-ui, -apple-system, 'Segoe UI', 'Noto Sans KR', sans-serif; user-select: none; }
+  #phone { position: relative; margin: 0 auto; height: 100dvh; width: min(100vw, 62dvh);
+    background: var(--bg); display: flex; flex-direction: column; overflow: hidden; }
+
+  /* ── 상단: 날짜·남은 시간·자원 ── */
+  header { padding: 10px 12px 8px; background: linear-gradient(#1f1f2e, #181824); border-bottom: 1px solid var(--line); flex: none; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .date { font-weight: 700; font-size: 15px; }
+  .date small { color: var(--sub); font-weight: 400; margin-left: 4px; }
+  .icon-btn { margin-left: auto; display: flex; gap: 6px; }
+  .icon-btn button { width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 15px; }
+  .days { margin-top: 8px; }
+  .days .label { display: flex; justify-content: space-between; font-size: 13px; }
+  .days .label b { color: var(--gold); font-size: 16px; }
+  .bar { height: 8px; border-radius: 4px; background: #2c2c3c; overflow: hidden; margin-top: 4px; }
+  .bar > i { display: block; height: 100%; border-radius: 4px; background: var(--gold); }
+  .res { display: flex; gap: 6px; margin-top: 9px; overflow-x: auto; scrollbar-width: none; }
+  .res span { flex: none; padding: 5px 9px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
+  .res span.warn { border-color: #a5532c; background: #3a2418; }
+
+  /* ── 본문 ── */
+  main { flex: 1; overflow-y: auto; padding: 10px 12px 16px; scrollbar-width: none; }
+  .alerts { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin-bottom: 8px; }
+  .alerts button { flex: none; padding: 7px 11px; border-radius: 10px; border: 1px solid #5a5a30; background: #2b2b1e; color: var(--text); font: inherit; font-size: 13px; }
+  .alerts button.red { border-color: #7a3a32; background: #34201c; }
+  .intel { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; margin-bottom: 12px; }
+  .intel b { margin-right: 2px; }
+  .intel .go { margin-left: auto; color: var(--sub); }
+  h3 { margin: 14px 2px 8px; font-size: 13px; color: var(--sub); font-weight: 600; letter-spacing: .02em; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+  .card.wide { grid-column: span 2; }
+  .card .top { display: flex; align-items: center; gap: 8px; }
+  .card .ic { font-size: 26px; line-height: 1; }
+  .card .name { font-weight: 700; font-size: 16px; }
+  .card .name small { display: block; font-weight: 400; color: var(--sub); font-size: 12px; margin-top: 2px; }
+  .card .info { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); background: var(--card2); color: var(--sub); font-size: 13px; }
+  .card .meta { margin-top: 8px; font-size: 13px; color: var(--sub); line-height: 1.5; }
+  .card .meta b { color: var(--text); }
+  .card .bar { height: 7px; }
+  .card.hl { border-color: #6a6a30; box-shadow: inset 0 0 0 1px #6a6a30; }
+
+  .stepper { display: flex; align-items: center; margin-top: 10px; background: var(--bg); border-radius: 11px; border: 1px solid var(--line); }
+  .stepper button { width: 48px; height: 44px; border: 0; background: transparent; color: var(--text); font-size: 24px; }
+  .stepper button:active { background: var(--card2); }
+  .stepper .v { flex: 1; text-align: center; font-size: 18px; font-weight: 700; }
+  .stepper .v small { font-size: 12px; color: var(--sub); font-weight: 400; }
+
+  .act { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 10px; padding: 12px; border-radius: 11px;
+    border: 1px solid #4a4a66; background: var(--card2); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; text-align: left; }
+  .act .cost { margin-left: auto; font-size: 13px; font-weight: 400; color: var(--sub); }
+  .act.primary { background: var(--accent); border-color: #5c7cfa; }
+  .act.primary .cost { color: #dde4ff; }
+  .act:disabled { opacity: .4; }
+
+  .seg { display: flex; gap: 6px; margin-top: 10px; }
+  .seg button { flex: 1; padding: 10px 4px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
+  .seg button small { display: block; color: var(--sub); font-size: 11px; margin-top: 2px; }
+  .seg button.on { background: var(--accent); border-color: #5c7cfa; }
+  .seg button.on small { color: #dde4ff; }
+
+  .slots { display: flex; gap: 6px; margin-top: 10px; }
+  .slots span { flex: 1; height: 42px; border-radius: 9px; border: 1px dashed var(--line); display: grid; place-items: center; font-size: 20px; color: var(--dim); }
+  .slots span.on { border-style: solid; background: var(--card2); color: var(--text); }
+
+  .stack { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin-top: 8px; background: #2c2c3c; }
+  .stack i { display: block; height: 100%; }
+
+  .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 4px 0 8px; }
+  .chips button { flex: none; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 13px; }
+  .chips button.on { background: var(--accent); border-color: #5c7cfa; }
+  .tech { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); margin-bottom: 8px; }
+  .tech .t { font-size: 11px; padding: 2px 6px; border-radius: 6px; background: var(--card2); color: var(--sub); }
+  .tech .nm { font-weight: 600; font-size: 15px; }
+  .tech .nm small { display: block; font-weight: 400; color: var(--sub); font-size: 12px; margin-top: 2px; }
+  .tech .st { margin-left: auto; font-size: 13px; color: var(--sub); white-space: nowrap; }
+  .tech.done { opacity: .6; }
+  .tech.now { border-color: #5c7cfa; background: #232a48; }
+  .tech.lock { opacity: .4; }
+
+  /* ── 하단: 전투 시작 + 탭 ── */
+  footer { flex: none; background: #181824; border-top: 1px solid var(--line); padding: 8px 10px calc(6px + env(safe-area-inset-bottom)); }
+  .start { width: 100%; height: 50px; border-radius: 13px; border: 1px solid #b04a4a; background: linear-gradient(#7a2e2e, #5a2222);
+    color: #fff; font: inherit; font-size: 17px; font-weight: 700; }
+  nav { display: flex; margin-top: 6px; }
+  nav button { position: relative; flex: 1; padding: 6px 0 4px; border: 0; background: transparent; color: var(--dim); font: inherit; font-size: 11px; }
+  nav button .i { display: block; font-size: 22px; line-height: 1.2; filter: grayscale(.6); opacity: .7; }
+  nav button.on { color: var(--text); }
+  nav button.on .i { filter: none; opacity: 1; }
+  nav button.on::after { content: ''; position: absolute; top: 0; left: 30%; right: 30%; height: 3px; border-radius: 2px; background: var(--gold); }
+  nav button .dot { position: absolute; top: 2px; right: 18%; min-width: 16px; padding: 0 4px; height: 16px; border-radius: 8px; background: #d9433b; color: #fff; font-size: 10px; line-height: 16px; }
+
+  /* ── 상세 시트 ── */
+  #shade { position: absolute; inset: 0; background: rgba(0,0,0,.55); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 10; }
+  #sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 11; background: var(--panel); border-radius: 18px 18px 0 0; border-top: 1px solid var(--line);
+    padding: 10px 16px calc(18px + env(safe-area-inset-bottom)); transform: translateY(105%); transition: transform .25s ease; max-height: 75%; overflow-y: auto; }
+  #sheet .grab { width: 40px; height: 4px; border-radius: 2px; background: #555; margin: 0 auto 10px; }
+  #sheet h2 { margin: 0 0 6px; font-size: 20px; }
+  #sheet p { color: #ccd; font-size: 14px; line-height: 1.6; margin: 8px 0; }
+  #sheet .hint { background: #2b2b1e; border: 1px solid #5a5a30; border-radius: 10px; padding: 10px; font-size: 13px; }
+  .open #shade { opacity: 1; pointer-events: auto; }
+  .open #sheet { transform: none; }
+
+  /* ── 전장 보기 ── */
+  #field { position: absolute; inset: 0; z-index: 20; display: none; flex-direction: column; background: #1b2418; }
+  #field.show { display: flex; }
+  #field .top { padding: 12px; background: rgba(10,10,16,.85); border-bottom: 1px solid var(--line); font-size: 14px; }
+  #field .top b { color: var(--gold); }
+  #field .zone { flex: 1; margin: 12px; border: 2px dashed rgba(255,211,77,.6); border-radius: 12px; background: rgba(255,211,77,.06); position: relative; }
+  #field .zone em { position: absolute; font-style: normal; font-size: 22px; }
+  #field .wall { height: 34px; background: #7d7d8c; border-top: 6px dashed #9a9aab; }
+  #field .bottom { display: flex; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #181824; }
+  #field .bottom button { flex: 1; height: 50px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; font-size: 15px; }
+  #field .bottom button.on { border-color: var(--gold); box-shadow: inset 0 0 0 2px var(--gold); }
+  #field .bottom button.done { background: var(--accent); border-color: #5c7cfa; font-weight: 700; }
+
+  .page { display: none; }
+  .page.on { display: block; }
+  .note { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: #1a1a26; border: 1px dashed #44445a; color: var(--sub); font-size: 12px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div id="phone">
+  <header>
+    <div class="row">
+      <div class="date">🌸 5월 <small>봄 · 1년차 · STAGE 3</small></div>
+      <div class="icon-btn"><button>⚙️</button><button>⏸</button></div>
+    </div>
+    <div class="days">
+      <div class="label"><span>⚔️ 적 도착까지</span><b>5일 12시간</b></div>
+      <div class="bar"><i style="width:78%"></i></div>
+    </div>
+    <div class="res">
+      <span>💰 340</span><span>🔨 24/28</span><span class="warn">🍞 1.8달</span><span>📣 52</span><span>👥 18</span><span>🪖 사기 64</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="alerts">
+      <button onclick="go('farm')">🌱 쌀 파종기!</button>
+      <button class="red" onclick="go('farm')">🍞 식량 1.8달치</button>
+      <button onclick="go('hero')">★2 강화 가능</button>
+      <button onclick="go('defense')">💰 전리품 45G</button>
+    </div>
+    <div class="intel" onclick="sheet('intel')">
+      🔭 <span><b>다음 적</b> 🟢120 🟡??? 🔻40</span><span class="go">정찰 보고 ›</span>
+    </div>
+
+    <!-- 🛡️ 방어 -->
+    <section class="page" id="p-defense">
+      <div class="card wide">
+        <button class="info" onclick="sheet('wall')">i</button>
+        <div class="top"><span class="ic">🏰</span><div class="name">성벽 <small>내구도 700 / 1000</small></div></div>
+        <div class="bar" style="margin-top:10px"><i style="width:70%;background:#6f9f55"></i></div>
+        <button class="act">🧱 수리 <span class="cost">+30% · 🔨6</span></button>
+      </div>
+      <h3>성벽 위 포탑 (4/6)</h3>
+      <div class="card wide">
+        <div class="slots"><span class="on">💣</span><span class="on">🎯</span><span class="on">🎯</span><span class="on">💣</span><span>+</span><span>+</span></div>
+        <div class="grid" style="margin-top:2px">
+          <button class="act">💣 지상 <span class="cost">50G · 🔨5</span></button>
+          <button class="act">🎯 대공 <span class="cost">50G · 🔨5</span></button>
+        </div>
+      </div>
+      <h3>성벽 앞 장애물</h3>
+      <div class="grid">
+        <div class="card"><div class="top"><span class="ic">🪵</span><div class="name">바리케이드<small>3 / 24</small></div></div><div class="meta">지상 적을 막음<br>15G · 🔨2</div></div>
+        <div class="card"><div class="top"><span class="ic">🌵</span><div class="name">가시밭<small>1 / 12</small></div></div><div class="meta">지상 적 감속<br>12G · 🔨1.5</div></div>
+      </div>
+      <button class="act primary" onclick="field(true)">🗺️ 전장에서 배치하기 <span class="cost">탭해서 설치</span></button>
+      <h3>전리품</h3>
+      <div class="card wide hl">
+        <button class="info" onclick="sheet('loot')">i</button>
+        <div class="top"><span class="ic">💰</span><div class="name">전리품 회수 <small>지난 전투에서 남은 것</small></div></div>
+        <div class="meta"><b>45G</b> · 몬스터 표본 🔬+6 · 기습 위험 <b style="color:#ff9a8a">27%</b></div>
+        <button class="act">공병 보내기 <span class="cost">🔨4</span></button>
+      </div>
+    </section>
+
+    <!-- 👥 인원 -->
+    <section class="page" id="p-people">
+      <div class="card wide">
+        <div class="top"><span class="ic">👥</span><div class="name">요새 인구 18명 <small>평판 52 → 매달 1명 합류</small></div></div>
+        <div class="stack">
+          <i style="width:22%;background:#c0874a"></i><i style="width:11%;background:#5aa0d0"></i><i style="width:39%;background:#6fbf5a"></i><i style="width:17%;background:#b06cff"></i><i style="width:11%;background:#666"></i>
+        </div>
+        <div class="meta">🔨 공병 4 · 🔭 정찰병 2 · 🧑‍🌾 농부 7 · 🔬 과학자 3 · 🏠 대기 <b>2</b></div>
+      </div>
+      <div class="grid" style="margin-top:10px">
+        <div class="card">
+          <button class="info" onclick="sheet('engineer')">i</button>
+          <div class="top"><span class="ic">🔨</span><div class="name">공병<small>Lv2 · 경험 12/26</small></div></div>
+          <div class="meta">노동력 <b>24/28</b><br>기습 위험 27%</div>
+          <div class="stepper"><button onclick="step(this,-1)">−</button><div class="v">4<small>명</small></div><button onclick="step(this,1)">+</button></div>
+        </div>
+        <div class="card">
+          <button class="info" onclick="sheet('scout')">i</button>
+          <div class="top"><span class="ic">🔭</span><div class="name">정찰병<small>Lv1 · 경험 6/18</small></div></div>
+          <div class="meta">사망 위험 25%<br>정보 확보 94%</div>
+          <div class="stepper"><button onclick="step(this,-1)">−</button><div class="v">2<small>명</small></div><button onclick="step(this,1)">+</button></div>
+        </div>
+      </div>
+      <h3>보이지 않는 사람들</h3>
+      <div class="card wide">
+        <div class="top"><span class="ic">🪖</span><div class="name">병사 <small>포탑을 운용 · 밥은 먹어요 (6명분)</small></div></div>
+        <div class="meta">사기 <b>64</b></div><div class="bar"><i style="width:64%;background:var(--green)"></i></div>
+        <div class="meta">숙련 <b>Lv2</b> · 포탑 연사 <b>×1.08</b></div>
+      </div>
+    </section>
+
+    <!-- 🌾 농장 -->
+    <section class="page" id="p-farm">
+      <div class="card wide">
+        <button class="info" onclick="sheet('storage')">i</button>
+        <div class="top"><span class="ic">📦</span><div class="name">창고 41 <small>한 달에 22 먹음 → <b style="color:#ff9a8a">1.8달치</b></small></div></div>
+        <div class="stack"><i style="width:30%;background:#c9a04a"></i><i style="width:70%;background:#e8d27a"></i></div>
+        <div class="meta">🥔 12 · 🌾 29 · 🌽 0 · 🍚 0</div>
+        <div class="seg" id="meal">
+          <button onclick="meal(this)">🥣 절약<small>×0.7 · 사기−3</small></button>
+          <button class="on" onclick="meal(this)">🍲 보통<small>×1.0 · 💪+15</small></button>
+          <button onclick="meal(this)">🍖 풍족<small>×1.3 · 💪+30</small></button>
+        </div>
+      </div>
+      <h3>밭 (농부 7명 · 대기 2명)</h3>
+      <div class="grid">
+        <div class="card">
+          <button class="info" onclick="sheet('potato')">i</button>
+          <div class="top"><span class="ic">🥔</span><div class="name">감자<small>3~4월 파종 · 3달</small></div></div>
+          <div class="meta">🌱 자라는 중 <b>2/3</b></div><div class="bar"><i style="width:66%;background:var(--green)"></i></div>
+          <div class="stepper"><button onclick="step(this,-1)">−</button><div class="v">3<small>명</small></div><button onclick="step(this,1)">+</button></div>
+        </div>
+        <div class="card">
+          <button class="info" onclick="sheet('wheat')">i</button>
+          <div class="top"><span class="ic">🌾</span><div class="name">밀<small>3~4월 파종 · 4달</small></div></div>
+          <div class="meta">🌱 자라는 중 <b>2/4</b></div><div class="bar"><i style="width:50%;background:var(--green)"></i></div>
+          <div class="stepper"><button onclick="step(this,-1)">−</button><div class="v">2<small>명</small></div><button onclick="step(this,1)">+</button></div>
+        </div>
+        <div class="card">
+          <button class="info" onclick="sheet('corn')">i</button>
+          <div class="top"><span class="ic">🌽</span><div class="name">옥수수<small>4~5월 파종 · 4달</small></div></div>
+          <div class="meta">🌱 자라는 중 <b>1/4</b></div><div class="bar"><i style="width:25%;background:var(--green)"></i></div>
+          <div class="stepper"><button onclick="step(this,-1)">−</button><div class="v">2<small>명</small></div><button onclick="step(this,1)">+</button></div>
+        </div>
+        <div class="card hl">
+          <button class="info" onclick="sheet('rice')">i</button>
+          <div class="top"><span class="ic">🍚</span><div class="name">쌀<small>5월 파종 · 5달</small></div></div>
+          <div class="meta" style="color:var(--gold)">🌱 <b style="color:var(--gold)">지금 파종기!</b><br>전투 시작 때 심어요</div>
+          <div class="stepper"><button onclick="step(this,-1)">−</button><div class="v">0<small>명</small></div><button onclick="step(this,1)">+</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 🔬 과학 -->
+    <section class="page" id="p-science">
+      <div class="card wide" style="border-color:#5c7cfa">
+        <div class="top"><span class="ic">🔬</span><div class="name">연구 중: 보르도액 <small>감자 역병 −70% · 의학 T2</small></div></div>
+        <div class="bar" style="margin-top:10px"><i style="width:62%;background:var(--cyan)"></i></div>
+        <div class="meta"><b>28 / 45</b> · 과학 +11/달 → <b>2달 남음</b></div>
+      </div>
+      <h3>연구 건물 (2/3칸)</h3>
+      <div class="grid">
+        <div class="card">
+          <div class="top"><span class="ic">📜</span><div class="name">서고 <small>Lv2 · T2 연구 가능</small></div></div>
+          <div class="meta">과학자 3/4 · 유지비 4G</div>
+          <div class="stepper"><button onclick="step(this,-1)">−</button><div class="v">3<small>명</small></div><button onclick="step(this,1)">+</button></div>
+        </div>
+        <div class="card">
+          <div class="top"><span class="ic">🌿</span><div class="name">약초원 <small>Lv1 · 의학·농경</small></div></div>
+          <div class="meta">과학자 2/2 · 유지비 3G</div>
+          <div class="stepper"><button onclick="step(this,-1)">−</button><div class="v">2<small>명</small></div><button onclick="step(this,1)">+</button></div>
+        </div>
+        <div class="card" style="border-style:dashed;display:grid;place-items:center;text-align:center;color:var(--sub)">
+          <div><div style="font-size:30px">＋</div>빈 자리<br><small>⚒️ 공방 · 🔭 관측탑 · ⚗️ 연금실</small></div>
+        </div>
+        <div class="card" style="opacity:.45;display:grid;place-items:center;text-align:center;color:var(--sub)">
+          <div><div style="font-size:24px">🔒</div>성내 확장<br><small>토목 T2 연구로 +1칸</small></div>
+        </div>
+      </div>
+      <h3>연구</h3>
+      <div class="chips">
+        <button class="on">🩺 의학</button><button>🌾 농경</button><button>🏗️ 토목</button><button>🔭 천문·기상</button><button style="opacity:.5">🎯 탄도 (3b)</button>
+      </div>
+      <div class="tech done"><span class="t">T1</span><div class="nm">위생<small>모든 질병 −25%</small></div><span class="st">✅ 완료</span></div>
+      <div class="tech done"><span class="t">T1</span><div class="nm">모기장<small>말라리아 −50%</small></div><span class="st">✅ 완료</span></div>
+      <div class="tech now"><span class="t">T2</span><div class="nm">보르도액<small>감자 역병 −70% · 1885년 구리 살균제</small></div><span class="st">▶ 28/45</span></div>
+      <div class="tech" onclick="sheet('tech')"><span class="t">T2</span><div class="nm">석회수 조리<small>펠라그라 면역 · 아메리카 원주민의 닉스타말화</small></div><span class="st">45 🔬</span></div>
+      <div class="tech"><span class="t">T2</span><div class="nm">진단학<small>다음 달 질병 위험 예보</small></div><span class="st">45 🔬</span></div>
+      <div class="tech lock"><span class="t">T3</span><div class="nm">키니네<small>말라리아 치료 · 서고 Lv3 필요</small></div><span class="st">🔒</span></div>
+      <div class="tech lock"><span class="t">🔒</span><div class="nm">힐러 치유 강화<small>단계 4 (영웅)</small></div><span class="st">🔒</span></div>
+    </section>
+
+    <!-- 🧙 주인공 -->
+    <section class="page" id="p-hero">
+      <div class="card wide">
+        <div class="top"><span class="ic">🧙</span><div class="name">성벽의 영웅 <small>Lv9 · 강화 포인트 ★2</small></div></div>
+        <div class="meta">마나 100</div><div class="bar"><i style="width:100%;background:var(--blue)"></i></div>
+        <div class="meta">스태미나 62</div><div class="bar"><i style="width:62%;background:var(--green)"></i></div>
+        <div class="meta">정신력 41 <span style="color:#ff9a8a">· 헛것이 보이기 시작</span></div><div class="bar"><i style="width:41%;background:var(--purple)"></i></div>
+      </div>
+      <h3>주인공의 7일</h3>
+      <button class="act primary">⭐ 스킬 강화 <span class="cost">★2 · 반나절</span></button>
+      <button class="act">☕ 휴식 <span class="cost">💪+35 🧠+12 · 반나절</span></button>
+      <button class="act">🛌 숙면 <span class="cost">💪+70 🧠+40 · 1일</span></button>
+      <button class="act">🪖 병사 훈련 <span class="cost">숙련 +15 · 💪15 · 1일</span></button>
+      <div class="note">단계 4: 전사 / 지휘관 진로 트리와 영웅 영입이 이 탭(또는 별도 🦸 탭)에 들어올 자리</div>
+    </section>
+
+    <div class="note">📐 시안 안내: 데이터는 예시예요. 하단 탭, 카드의 −/+, 식사 선택, ⓘ 상세, 🗺️ 전장 배치가 실제로 눌러져요.</div>
+  </main>
+
+  <footer>
+    <button class="start">⚔️ 전투 시작</button>
+    <nav>
+      <button data-tab="defense" class="on" onclick="go('defense')"><span class="i">🛡️</span>방어<span class="dot">1</span></button>
+      <button data-tab="people" onclick="go('people')"><span class="i">👥</span>인원</button>
+      <button data-tab="farm" onclick="go('farm')"><span class="i">🌾</span>농장<span class="dot">2</span></button>
+      <button data-tab="science" onclick="go('science')"><span class="i">🔬</span>과학</button>
+      <button data-tab="hero" onclick="go('hero')"><span class="i">🧙</span>주인공<span class="dot">★2</span></button>
+    </nav>
+  </footer>
+
+  <div id="shade" onclick="closeSheet()"></div>
+  <div id="sheet"><div class="grab"></div><div id="sheet-body"></div></div>
+
+  <div id="field">
+    <div class="top">🗺️ <b>노란 영역을 탭해서 설치</b> · 💰340 · 🔨 24/28</div>
+    <div class="zone" id="zone"><em style="left:20%;top:55%">🪵</em><em style="left:45%;top:60%">🪵</em><em style="left:70%;top:52%">🪵</em><em style="left:55%;top:35%">🌵</em></div>
+    <div class="wall"></div>
+    <div class="bottom">
+      <button class="on" id="b-bar" onclick="pick('🪵')">🪵 바리케이드</button>
+      <button id="b-thorn" onclick="pick('🌵')">🌵 가시밭</button>
+      <button class="done" onclick="field(false)">완료</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const sheets = {
+    intel: ['🔭 STAGE 3 정찰 보고', '<p>정찰병 2명 중 1명이 돌아오지 못했어요.</p><p>🟢 좀비 ×120 · 🟡 ??? ×??? · 🔻 가고일 ×40</p><p class="hint">⚠ 공중 유닛은 장애물을 무시하고 포탑부터 노려요.</p>'],
+    wall: ['🏰 성벽', '<p>무너지면 패배. 수리는 공병 노동력을 써요.</p><p>지상 적은 성벽에 닿으면 공격하고, 공중 적은 포탑이 없으면 주인공 쪽 성벽을 공격해요.</p>'],
+    loot: ['💰 전리품 회수', '<p>지난 전투 골드의 50%와 몬스터 표본(과학 보너스)을 회수해요.</p><p class="hint">⚠ 완전히 죽지 않은 몬스터가 공병을 덮칠 수 있어요 (지금 27%). 공병 레벨이 오르면 줄어요.</p>'],
+    engineer: ['🔨 공병', '<p>수리, 장애물·포탑 설치, 연구 건물 건설, 전리품 회수를 해요.</p><p>노동력 = 인원 × 7일 × 레벨 효율</p>'],
+    scout: ['🔭 정찰병', '<p>스테이지를 클리어하면 다음 달 적을 살피러 떠나요. 돌아오지 못한 정찰병이 가진 정보는 ???가 돼요.</p>'],
+    storage: ['📦 창고', '<p>썩기 쉬운 것(감자→옥수수→밀→쌀)부터 먹고, 한 작물이 절반을 넘지 않게 섞어요.</p><p class="hint">❄️ 11월 말 첫서리 · 12~2월 농사 불가 · 봄 첫 수확 전 보릿고개에 대비하세요.</p>'],
+    potato: ['🥔 감자', '<p>추위에 강하고 가장 빨리 먹을 수 있어요. 1840년대 아일랜드 대기근의 원인.</p><p>1명당 40 · 매달 10% 썩음</p><p class="hint">⚠ 감자 역병: 자라는 동안 매달 밭 전체가 썩을 수 있어요.</p>'],
+    wheat: ['🌾 밀', '<p>북방은 봄밀. 수확은 적지만 가장 오래 저장돼요.</p><p class="hint">⚠ 맥각병: 곰팡이 핀 밀을 먹으면 환각.</p>'],
+    corn: ['🌽 옥수수', '<p>서리가 끝난 뒤 심어요. 많이 나요.</p><p class="hint">⚠ 펠라그라: 옥수수만 먹으면 영양실조.</p>'],
+    rice: ['🍚 쌀', '<p>가장 오래 걸리지만 가장 많이 나요. 5월에만 심을 수 있어요.</p><p class="hint">⚠ 말라리아: 여름 논에서 농부가 감염될 수 있어요.</p>'],
+    tech: ['🔬 석회수 조리 (의학 T2)', '<p>옥수수를 석회수에 불려 조리하면 나이아신이 흡수돼요. 아메리카 원주민의 전통 조리법(닉스타말화).</p><p><b>효과:</b> 펠라그라 면역 → 옥수수 위주 식단이 가능해져요.</p><button class="act primary" style="margin-top:12px">이 연구로 바꾸기 <span class="cost">45 🔬</span></button>'],
+  };
+  function go(tab) {
+    document.querySelectorAll('.page').forEach((p) => p.classList.toggle('on', p.id === 'p-' + tab));
+    document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    document.querySelector('main').scrollTop = 0;
+  }
+  function step(btn, d) {
+    const v = btn.parentElement.querySelector('.v');
+    const n = Math.max(0, parseInt(v.textContent) + d);
+    v.innerHTML = n + '<small>명</small>';
+  }
+  function meal(btn) {
+    document.querySelectorAll('#meal button').forEach((b) => b.classList.toggle('on', b === btn));
+  }
+  function sheet(id) {
+    const [t, body] = sheets[id];
+    document.getElementById('sheet-body').innerHTML = '<h2>' + t + '</h2>' + body;
+    document.getElementById('phone').classList.add('open');
+  }
+  function closeSheet() { document.getElementById('phone').classList.remove('open'); }
+  let picking = '🪵';
+  function pick(e) {
+    picking = e;
+    document.getElementById('b-bar').classList.toggle('on', e === '🪵');
+    document.getElementById('b-thorn').classList.toggle('on', e === '🌵');
+  }
+  function field(show) { document.getElementById('field').classList.toggle('show', show); }
+  document.getElementById('zone').addEventListener('click', (ev) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    const em = document.createElement('em');
+    em.textContent = picking;
+    em.style.left = ((ev.clientX - r.left) / r.width * 100 - 3) + '%';
+    em.style.top = ((ev.clientY - r.top) / r.height * 100 - 3) + '%';
+    ev.currentTarget.appendChild(em);
+  });
+  const start = new URLSearchParams(location.search).get('tab') || 'defense';
+  go(start);
+  if (location.hash === '#sheet') sheet('potato');
+  if (location.hash === '#field') field(true);
+</script>
+</body>
+</html>
