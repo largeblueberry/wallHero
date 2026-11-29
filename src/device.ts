@@ -4,15 +4,16 @@ import { settings } from './settings';
 
 /** 지하철처럼 소리를 못 켜는 곳에서 손맛을 주는 진동 패턴 (ms, [진동, 쉼, 진동…]) */
 export const HAPTIC = {
-  light: 15,
-  levelUp: 40,
-  wallHit: 60,
-  barricadeLost: 25,
-  turretLost: [60, 40, 60],
-  bossSpawn: [120, 60, 120, 60, 220],
-  bossKill: [80, 40, 200],
-  win: [40, 60, 40, 60, 120],
-  lose: 400,
+  // 웹 진동은 세기 조절이 없어서, 길이와 반복으로 '세게' 느끼게 한다 (사용자 피드백으로 약 2배)
+  light: 30,
+  levelUp: 80,
+  wallHit: 110,
+  barricadeLost: 50,
+  turretLost: [120, 60, 120],
+  bossSpawn: [200, 80, 200, 80, 400],
+  bossKill: [150, 60, 350],
+  win: [80, 80, 80, 80, 250],
+  lose: 700,
 } satisfies Record<string, number | number[]>;
 
 export function vibrate(pattern: number | number[]): void {
