@@ -693,7 +693,8 @@ export class Renderer {
       ctx.fillRect(WORLD_W / 2 - pw / 2, top + 40, pw * (g.prep.daysLeft / PREP_DAYS), 5);
       ctx.fillStyle = '#b8b8c8';
       ctx.font = '11px sans-serif';
-      ctx.fillText(`${calendarLabel(g.stage)} · 🔨 공병 노동력 ${g.prep.labor}/${g.prep.laborMax}`, WORLD_W / 2, top + 58);
+      const food = g.foodMonths;
+      ctx.fillText(`${calendarLabel(g.stage)} · 🔨 ${g.prep.labor}/${g.prep.laborMax} · 🍞 ${food.toFixed(1)}달치`, WORLD_W / 2, top + 58);
       if (g.prep.placing !== null) {
         ctx.fillStyle = '#ffffff';
         ctx.font = '12px sans-serif';

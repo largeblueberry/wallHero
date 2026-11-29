@@ -1,5 +1,5 @@
-// 달력: 1스테이지 = 1달, 3스테이지 = 1분기 = 1계절, 12스테이지 = 1년 (D32). 봄에 시작.
-// 단계 0에서는 표시만 한다. 계절 효과(농사, 겨울 혹독함)는 단계 2에서.
+// 달력: 1스테이지 = 1달, 스테이지 1 = 3월 (D32, D38).
+// 봄 3·4·5월 / 여름 6·7·8월 / 가을 9·10·11월 / 겨울 12·1·2월. 12스테이지 = 1년.
 
 export const SEASONS = [
   { name: '봄', icon: '🌸' },
@@ -8,29 +8,35 @@ export const SEASONS = [
   { name: '겨울', icon: '❄️' },
 ];
 
-export interface CalendarDate {
-  year: number; // 1부터
-  season: number; // 0=봄 … 3=겨울
-  monthInSeason: number; // 1~3
+/** 스테이지 → 실제 달 (1~12) */
+export function monthOf(stage: number): number {
+  return ((Math.max(1, stage) - 1 + 2) % 12) + 1;
 }
 
-export function calendar(stage: number): CalendarDate {
-  const m = Math.max(0, stage - 1);
-  const monthOfYear = m % 12;
-  return {
-    year: Math.floor(m / 12) + 1,
-    season: Math.floor(monthOfYear / 3),
-    monthInSeason: (monthOfYear % 3) + 1,
-  };
+/** 실제 달 → 계절 (0=봄 … 3=겨울) */
+export function seasonOfMonth(month: number): number {
+  return Math.floor(((month + 9) % 12) / 3);
 }
 
-/** 예: "1년차 🌸 봄 2/3" */
+export function yearOf(stage: number): number {
+  return Math.floor((Math.max(1, stage) - 1) / 12) + 1;
+}
+
+/** 예: "3월 · 🌸봄 · 1년차" */
 export function calendarLabel(stage: number): string {
-  const c = calendar(stage);
-  const s = SEASONS[c.season];
-  return `${c.year}년차 ${s.icon} ${s.name} ${c.monthInSeason}/3`;
+  const m = monthOf(stage);
+  const s = SEASONS[seasonOfMonth(m)];
+  return `${m}월 · ${s.icon}${s.name} · ${yearOf(stage)}년차`;
 }
 
 export function seasonIcon(stage: number): string {
-  return SEASONS[calendar(stage).season].icon;
+  return SEASONS[seasonOfMonth(monthOf(stage))].icon;
+}
+
+/** [3, 4] → "3~4월", [5] → "5월" */
+export function monthRange(months: number[]): string {
+  if (months.length === 0) return '-';
+  const a = months[0];
+  const b = months[months.length - 1];
+  return a === b ? `${a}월` : `${a}~${b}월`;
 }

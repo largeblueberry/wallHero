@@ -9,11 +9,13 @@
 // 읽을 때 오래된 저장은 한 버전씩 차례로 변환된다 (v1 → v2 → v3 …).
 import { defaultColonyData } from './colony';
 import type { ColonyData } from './colony';
+import { defaultFarmData } from './farm';
+import type { FarmData } from './farm';
 import type { HeroData } from './hero';
 import type { PrepState } from './prep';
 import type { BattleSnapshot } from './world';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 const SAVE_KEY = 'wallhero-save';
 const SESSION_KEY = 'wallhero-session';
@@ -31,6 +33,7 @@ export interface SaveData {
   turrets: { kind: number; slot: number; hp: number }[];
   obstacles: { kind: number; x: number; dy: number; hp: number }[];
   colony: ColonyData;
+  farm: FarmData;
 }
 
 export interface SessionData extends SaveData {
@@ -56,6 +59,16 @@ const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
       delete out.daysLeft;
     }
     return out;
+  },
+  // v3 → v4: 농사(farm)·평판 추가. 대기 주민 중 최대 4명을 감자·밀 농부로 배치하고 시작 식량을 준다.
+  3: (d) => {
+    const colony = { ...(d.colony as ColonyData) };
+    const farm = defaultFarmData();
+    const farmers = Math.min(4, colony.idle);
+    farm.assign = { potato: Math.ceil(farmers / 2), wheat: Math.floor(farmers / 2), corn: 0, rice: 0 };
+    colony.idle -= farmers;
+    colony.reputation = 50;
+    return { ...d, version: 4, colony, farm };
   },
 };
 

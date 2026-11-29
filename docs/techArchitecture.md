@@ -31,7 +31,7 @@ wallHero의 **코드 구조, 최적화, 빌드·배포**를 정리한 문서입�
 ├──────────────┴──────────────┴───────────────────────────┤
 │ 시뮬레이션   world.ts (전투), prep.ts (준비)   ← DOM 모름  │
 ├─────────────────────────────────────────────────────────┤
-│ 모델        hero.ts, entities.ts, colony.ts(인원)        │
+│ 모델        hero.ts, entities.ts, colony.ts(인원), farm.ts(농사) │
 ├─────────────────────────────────────────────────────────┤
 │ 데이터      defs.ts, config.ts, calendar.ts ← 숫자와 표만 │
 ├─────────────────────────────────────────────────────────┤
@@ -55,26 +55,27 @@ wallHero의 **코드 구조, 최적화, 빌드·배포**를 정리한 문서입�
 
 | 파일 | 줄 수(약) | 책임 | 의존 |
 |---|---|---|---|
-| `main.ts` | 12 | 시작점, 서비스 워커 등록 | game |
-| `game.ts` | 887 | 상태 머신, 메인 루프, 준비 행동, 인원 화면, 저장·이어하기, 설정 화면, 이벤트→진동 | 거의 전부 |
+| `main.ts` | 16 | 시작점, 서비스 워커 등록, 개발 서버에서 `window.__game` 노출 | game |
+| `game.ts` | 1056 | 상태 머신, 메인 루프, 준비 행동, 인원·농장 화면, 달 마무리 조립, 저장·이어하기, 설정, 이벤트→진동 | 거의 전부 |
 | `world.ts` | 1025 | 전투: 생성·이동·공격·스킬·포탑·투사체·보상·헛것·콤보, 전투 스냅샷 | config, defs, entities, grid, pool, hero(타입) |
-| `colony.ts` | 296 | 인원(주민·공병·정찰병), 역할 레벨, 전리품·정찰 확률, 숨은 병사의 사기·숙련, 한 달 마무리 | config, defs |
-| `prep.ts` | 123 | 주인공 7일 + 공병 노동력 예산, 행동 목록, 준비 화면 탭 정의 | config |
-| `calendar.ts` | 36 | 스테이지 → 연·계절·달 변환 | - |
+| `colony.ts` | 372 | 인원(주민·공병·정찰병), 역할 레벨, 전리품·정찰 확률, 숨은 병사의 사기·숙련, 평판·합류·난민, 한 달 마무리 | config, defs |
+| `farm.ts` | 370 | 작물 4종, 파종·수확·썩음·첫서리, 식사·식단, 작물 질병 4종 | calendar |
+| `prep.ts` | 132 | 주인공 7일 + 공병 노동력 예산, 행동 목록, 준비 화면 탭 정의 | config |
+| `calendar.ts` | 42 | 스테이지 → 실제 달(스테이지 1 = 3월)·계절·연차 | - |
 | `hero.ts` | 174 | 주인공 수치·성장·직렬화, 성벽, 강화 선택지 | defs |
 | `entities.ts` | 141 | Enemy, Projectile, FloatText… 필드만 있는 데이터 클래스 | - |
 | `defs.ts` | 159 | 모든 밸런스 수치, 스테이지 구성 | config |
 | `config.ts` | 52 | 상수, 화면 레이아웃 계산 | - |
 | `pool.ts` | 57 | 오브젝트 풀 | - |
 | `grid.ts` | 106 | 공간 분할 그리드 | entities(타입) |
-| `render.ts` | 751 | Canvas 그리기 (피격 반짝임, 데미지 숫자, 콤보, 범위 미리보기, 정찰 `???` 포함) | calendar, config, defs, entities, settings, game(타입) |
+| `render.ts` | 752 | Canvas 그리기 (피격 반짝임, 데미지 숫자, 콤보, 범위 미리보기, 정찰 `???` 포함) | calendar, config, defs, entities, settings, game(타입) |
 | `ui.ts` | 183 | 하단 버튼(준비 탭 포함), 모달, 토스트 | defs, prep |
 | `input.ts` | 119 | 터치·마우스·키보드 | config |
-| `save.ts` | 109 | 체크포인트·세션 저장, 버전 마이그레이션 (localStorage) | colony, hero·prep·world(타입) |
+| `save.ts` | 122 | 체크포인트·세션 저장, 버전 마이그레이션 (localStorage) | colony, farm, hero·prep·world(타입) |
 | `settings.ts` | 41 | 사용자 설정 저장 | - |
 | `device.ts` | 62 | 진동 패턴, 화면 꺼짐 방지 (Wake Lock) | settings |
-| `scripts/sim.ts` | 201 | 밸런스 시뮬레이션·저장 검사·정찰 확률표 (Node) | colony, config, defs, hero, world |
-| **합계** | **약 4,500** | | |
+| `scripts/sim.ts` | 278 | 밸런스 시뮬레이션·저장 검사·정찰 확률표·농사 2년 (Node) | colony, farm, config, defs, hero, world |
+| **합계** | **약 5,300** | | |
 
 ## 4. 상태 머신 (`game.ts`)
 
@@ -188,9 +189,10 @@ frame(now)
 | `wallhero-settings-v1` | 설정 | 설정을 바꿀 때 | - |
 
 **버전과 마이그레이션 (저장 v2부터)**
-- 모든 저장에 `version` 필드가 있습니다. 현재 `SAVE_VERSION = 3`.
+- 모든 저장에 `version` 필드가 있습니다. 현재 `SAVE_VERSION = 4`.
   - v1 → v2: 버전 필드 도입
   - v2 → v3: `colony`(인원) 추가, 세션의 `daysLeft` → `prep { daysLeft, labor, laborMax, lootDone }`. 기존 진행에는 시작 인원(공병 4, 정찰병 2, 주민 6)이 들어감
+  - v3 → v4: `farm`(농부 배치·밭·창고·식사·농사 레벨) 추가, `colony.reputation` 추가. 대기 주민 중 최대 4명을 감자·밀 농부로 옮기고 시작 식량(감자 50, 밀 90)을 줌
 - 읽을 때 오래된 저장은 `MIGRATIONS[n]`(n → n+1 변환 함수)을 차례로 거쳐 최신 버전이 됩니다.
 - 저장 구조를 바꿀 때 할 일:
   1. `SAVE_VERSION`을 올린다.
@@ -273,6 +275,8 @@ npm run sim -- --bot dumb                      # 강화·구매 안 하는 봇
 npm run sim -- --from 12 --stages 15 --skills 3 --runs 1   # 후반 스트레스 테스트
 npm run sim -- --check-save                    # 전투 중 저장→복원 검사
 npm run sim -- --intel                         # 정찰병 수·레벨별 실종/정보 확보율, 레벨별 위험 확률표
+npm run sim -- --farm                          # 농사·식량·평판 2년, 달별 표 (겨울에 굶지 않는지)
+npm run sim -- --farm --policy potato --runs 200   # 정책 비교: mix|grain|potato|corn|none, --ratio 0.35 (농부 비율)
 ```
 
 출력: 스테이지별 승패, 걸린 시간, 처치 수, 성벽, 동시 최대 적 수, 프레임당 로직 시간(평균/최악), 레벨, 정신력, 포탑 수.
@@ -280,6 +284,16 @@ npm run sim -- --intel                         # 정찰병 수·레벨별 실종
 sim의 봇은 인원(`Colony`)도 함께 돌립니다. 매달 사기·숙련·정찰을 처리하고, 똑똑한 봇은 매달 병사 훈련을 합니다. 출력에 사기와 연사 배율이 나와요.
 
 **확률은 sim으로 검증합니다.** 브라우저에서 몇 번 눌러보는 것으로는 35% 같은 확률을 확인할 수 없어요. 예: 전리품 기습을 2만 번 시행 → 34.7%(기대 35%), 사망 17.5%(기대 17.5%).
+
+**설계 의도를 숫자로 확인합니다.** 농사는 "한 작물 몰빵이 정답이 아니어야 한다"는 의도가 있었고, `--farm --policy`로 정책별 굶은 달·질병 수를 비교해 확인했습니다. 결과는 gameArchitecture 5-3장에 있어요. 첫 버전에서 sim이 "첫해 겨울 4달 굶주림"과 "자동 식단 때문에 생기는 억울한 펠라그라"를 잡아냈습니다 (decisions D39).
+
+### 개발 서버 디버그 훅
+
+`npm run dev`로 띄운 개발 서버에서만 `window.__game`으로 게임 객체에 접근할 수 있어요. 빌드(폰 배포)에는 포함되지 않습니다.
+```js
+__game.world.enemies.clear(); __game.world.remaining.fill(0)   // 다음 프레임에 전투 승리 → 달 마무리 화면
+__game.farm.stock                                              // 창고 확인
+```
 
 ### 헤드리스 브라우저 (개발 중 수동)
 

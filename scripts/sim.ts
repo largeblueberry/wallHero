@@ -6,10 +6,14 @@
 //   npm run sim -- --from 12 --stages 15 --skills 3   후반 스트레스 (모든 스킬 Lv3)
 //   npm run sim -- --check-save         전투 중 저장→복원이 상태를 보존하는지 검사
 //   npm run sim -- --intel              정찰병 수·레벨별 생존률과 정보 확보율 표
+//   npm run sim -- --farm               농사·식량·평판 2년 시뮬레이션 (겨울에 굶지 않는지)
+//   npm run sim -- --farm --policy potato   한 작물만 키우는 정책 등 비교 (mix|potato|corn|grain|none)
 //
 // 봇은 매 프레임 "성벽에 가장 가까운 적"을 조준하고 쓸 수 있는 스킬을 전부 쏜다.
 // 사람보다 조준은 정확하고 판단은 단순하다. 숫자는 상대 비교용으로 보면 된다.
 import { Colony } from '../src/colony';
+import { CROPS, CROP_IDS, Farm, monthOf } from '../src/farm';
+import type { CropId } from '../src/farm';
 import { WORLD_W, computeLayout, layout } from '../src/config';
 import { BALLISTA, BARRICADE, CANNON, THORNS } from '../src/defs';
 import { Hero, Wall, rollUpgrades } from '../src/hero';
@@ -129,6 +133,74 @@ function intelTable(): void {
   }
 }
 
+/**
+ * 농사 2년. 전투는 매달 이긴 것으로 치고(골드 100, 포탑 4개), 사람 배치만 정책대로 한다.
+ * 정책: 인구의 일정 비율을 농부로 두고, 작물 비율대로 나눈다.
+ */
+function farmSim(): void {
+  const policy = opt('policy', 'mix');
+  const shares: Record<string, Record<CropId, number>> = {
+    mix: { potato: 0.25, wheat: 0.3, corn: 0.2, rice: 0.25 },
+    potato: { potato: 1, wheat: 0, corn: 0, rice: 0 },
+    corn: { potato: 0, wheat: 0, corn: 1, rice: 0 },
+    grain: { potato: 0, wheat: 0.5, corn: 0, rice: 0.5 },
+    none: { potato: 0, wheat: 0, corn: 0, rice: 0 },
+  };
+  const share = shares[policy] ?? shares.mix;
+  const farmRatio = Number(opt('ratio', '0.45'));
+  const runs = Number(opt('runs', '1'));
+  let starvedMonths = 0;
+  let totalEvents = 0;
+  for (let run = 0; run < runs; run++) {
+    const colony = new Colony();
+    const farm = new Farm();
+    const hero = new Hero();
+    const verbose = runs === 1;
+    if (verbose) console.log(`정책 ${policy}, 농부 비율 ${farmRatio}`);
+    for (let stage = 1; stage <= 24; stage++) {
+      const month = monthOf(stage);
+      // 배치: 대기 주민을 농부로, 목표 비율에 맞춰
+      const pop = colony.population + farm.farmers;
+      const target = Math.round(pop * farmRatio);
+      for (const c of CROP_IDS) {
+        const want = Math.round(target * share[c]);
+        while (farm.assign[c] < want && colony.idle > 0) {
+          farm.assign[c]++;
+          colony.idle--;
+        }
+        while (farm.assign[c] > want) {
+          farm.assign[c]--;
+          colony.idle++;
+        }
+      }
+      const eaters = colony.population + farm.farmers + colony.soldierEaters(4);
+      farm.meal = farm.monthsOfFood(eaters) < 1.5 ? 'lean' : 'normal';
+      farm.plant(month);
+      const fr = farm.endMonth(month, eaters);
+      colony.removePeople(fr.sickDeaths + fr.leavers); // 말라리아 사망은 farm에서 이미 농부 수에서 뺐다
+      hero.sanity = Math.max(0, hero.sanity + fr.sanity);
+      const idleFarmers = CROP_IDS.reduce((s, c) => s + (farm.fields[c] ? 0 : farm.assign[c]), 0);
+      const m = colony.endMonth({
+        goldEarned: 100, kinds: [0], wallRatio: 1, turretsLost: 0,
+        moraleFromFood: fr.morale, repFromFood: fr.rep, idleWorkers: colony.idle + idleFarmers, nextMonth: monthOf(stage + 1),
+      });
+      if (fr.shortage) starvedMonths++;
+      totalEvents += fr.events.length;
+      if (verbose) {
+        const stock = CROP_IDS.map((c) => `${CROPS[c].icon}${Math.round(farm.stock[c])}`).join(' ');
+        const harvest = Object.entries(fr.harvest).map(([c, v]) => `${CROPS[c as CropId].icon}+${v}`).join(' ');
+        console.log(
+          `  ${String(month).padStart(2)}월 인구 ${String(colony.population + farm.farmers).padStart(3)} (농부 ${String(farm.farmers).padStart(2)}) ` +
+            `소비 ${String(fr.need).padStart(5)} ${fr.shortage ? '❗굶주림' : farm.meal === 'lean' ? '절약  ' : '보통  '} ` +
+            `창고 ${stock.padEnd(22)} 수확 ${harvest.padEnd(16)} 사기 ${Math.round(colony.morale)} 평판 ${Math.round(colony.reputation)} ` +
+            `합류 ${m.arrivals}${m.refugees ? `+난민${m.refugees}` : ''} ${fr.events.map((e) => e.icon).join('')}`,
+        );
+      }
+    }
+  }
+  if (runs > 1) console.log(`정책 ${policy}: ${runs}회 × 24달, 굶은 달 평균 ${(starvedMonths / runs).toFixed(1)}, 질병·재해 평균 ${(totalEvents / runs).toFixed(1)}건`);
+}
+
 function runOnce(): void {
   const { hero, wall, world } = newWorld();
   const colony = new Colony();
@@ -172,7 +244,11 @@ function runOnce(): void {
         `사기 ${Math.round(colony.morale)} 연사 ×${colony.turretRateMul.toFixed(2)}`,
     );
     if (result !== 'win' && from === 1) return;
-    colony.endMonth({ goldEarned: world.goldEarned, kinds: world.stageKinds, wallRatio: wall.hp / wall.maxHp, turretsLost: world.turretsLost });
+    // 전투 sim에서는 식량은 "보통 식사, 굶지 않음"으로 가정 (농사는 --farm에서 따로 본다)
+    colony.endMonth({
+      goldEarned: world.goldEarned, kinds: world.stageKinds, wallRatio: wall.hp / wall.maxHp, turretsLost: world.turretsLost,
+      moraleFromFood: 1, repFromFood: 1, idleWorkers: colony.idle, nextMonth: monthOf(stage + 1),
+    });
     colony.scout(stage + 1);
     if (bot === 'smart') colony.train();
     wall.hp = wall.maxHp;
@@ -192,6 +268,7 @@ function runOnce(): void {
 
 if (flag('check-save')) checkSave();
 else if (flag('intel')) intelTable();
+else if (flag('farm')) farmSim();
 else {
   console.log(`봇: ${bot}, 스테이지 ${from}~${stages}, ${runs}회${skillLevel ? `, 스킬 전부 Lv${skillLevel}` : ''}`);
   for (let r = 1; r <= runs; r++) {

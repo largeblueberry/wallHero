@@ -1,7 +1,9 @@
 // 게임 전체 흐름(상태 머신)과 메인 루프.
 //   title → briefing → prep(7일) → battle → result → briefing(다음 스테이지) ...
-import { calendarLabel } from './calendar';
+import { calendarLabel, monthOf, monthRange } from './calendar';
 import { COLONY, Colony, ROLE_DEFS } from './colony';
+import { CROPS, CROP_IDS, FARM, Farm, MEALS, MEAL_IDS } from './farm';
+import type { CropId, FarmReport } from './farm';
 import type { RoleId } from './colony';
 import { AIR, WORLD_W, clamp, computeLayout, layout } from './config';
 import { BALLISTA, BARRICADE, CANNON, ENEMY_DEFS, OBSTACLE_DEFS, THORNS, stageCounts } from './defs';
@@ -32,6 +34,7 @@ export class Game {
   readonly world = new World(this.hero, this.wall);
   readonly prep = new PrepPhase();
   readonly colony = new Colony();
+  readonly farm = new Farm();
   /** 브리핑/준비 단계에서 보여줄 다음 스테이지 적 수 */
   readonly upcoming = [0, 0, 0, 0];
   readonly input: InputManager;
@@ -239,11 +242,27 @@ export class Game {
     this.hero.reset();
     this.wall.reset();
     this.colony.reset();
+    this.farm.reset();
     this.world.restore([], []);
     this.stage = 1;
     this.colony.scout(1, true); // 첫 정찰은 반드시 성공
     this.saveGame();
     this.showBriefing();
+  }
+
+  /** 요새 전체 인구 (주민 + 공병 + 정찰병 + 농부) */
+  get population(): number {
+    return this.colony.population + this.farm.farmers;
+  }
+
+  /** 매달 밥을 먹는 사람 (인구 + 숨은 병사) */
+  get eaters(): number {
+    return this.population + this.colony.soldierEaters(this.world.turrets.length);
+  }
+
+  /** 지금 창고로 몇 달 버티는지 (HUD 표시용) */
+  get foodMonths(): number {
+    return this.farm.monthsOfFood(this.eaters);
   }
 
   /** 정찰로 알아낸 정보. 정찰 기록이 없으면(옛 저장 등) 전부 아는 것으로 본다. */
@@ -282,7 +301,8 @@ export class Game {
       `<h2>STAGE ${this.stage} 정찰 보고</h2>
       <p class="muted">${calendarLabel(this.stage)} · ${this.scoutSummary()}</p>
       ${rows}${airHint}
-      <p class="muted">성벽 ${Math.ceil(this.wall.hp)}/${this.wall.maxHp} · 💰 ${this.hero.gold} · ★${this.hero.upgradePoints} · 👥 ${this.colony.population}명</p>
+      <p class="muted">성벽 ${Math.ceil(this.wall.hp)}/${this.wall.maxHp} · 💰 ${this.hero.gold} · ★${this.hero.upgradePoints}<br>
+      👥 ${this.population}명 · 🍞 식량 ${this.foodMonths.toFixed(1)}달치 · 📣 평판 ${Math.round(this.colony.reputation)}</p>
       <button class="mbtn primary" data-act="prep">게임 준비 (7일)</button>`,
       { prep: () => this.startPrep() },
     );
@@ -327,11 +347,14 @@ export class Game {
   }
 
   private startBattle(): void {
+    // 준비가 끝나는 순간 농부들이 이번 달 파종을 한다 (준비 중에 배치를 바꿀 수 있게)
+    const planted = this.farm.plant(monthOf(this.stage));
     this.world.startBattle(this.stage);
     this.world.turretRateMul = this.colony.turretRateMul;
     this.enterBattleView();
     this.saveSession();
-    this.ui.toast(`⚔️ STAGE ${this.stage} 전투 시작!`);
+    const sow = planted.length ? ` · 🌱 ${planted.map((c) => CROPS[c].name).join('·')} 파종` : '';
+    this.ui.toast(`⚔️ STAGE ${this.stage} 전투 시작!${sow}`);
   }
 
   /** 앱을 닫았다 켰을 때: 저장된 준비/전투 상태로 복귀하고 일시정지 화면부터 보여준다 */
@@ -361,26 +384,41 @@ export class Game {
       const bonus = 20 + this.stage * 10;
       const c = this.colony;
       const moraleStart = Math.round(c.morale);
+      const repStart = Math.round(c.reputation);
+      // 1) 농사와 식사
+      const fr = this.farm.endMonth(monthOf(this.stage), this.eaters);
+      c.removePeople(fr.sickDeaths + fr.leavers);
+      this.hero.stamina = Math.max(0, Math.min(this.hero.maxStamina, this.hero.stamina + fr.stamina));
+      this.hero.sanity = Math.max(0, Math.min(this.hero.maxSanity, this.hero.sanity + fr.sanity));
+      // 2) 사람들: 사기·평판·수입·합류
+      const idleFarmers = CROP_IDS.reduce((s, k) => s + (this.farm.fields[k] ? 0 : this.farm.assign[k]), 0);
       const month = c.endMonth({
         goldEarned: w.goldEarned,
         kinds: w.stageKinds,
         wallRatio: this.wall.hp / this.wall.maxHp,
         turretsLost: w.turretsLost,
+        moraleFromFood: fr.morale,
+        repFromFood: fr.rep,
+        idleWorkers: c.idle + idleFarmers,
+        nextMonth: monthOf(this.stage + 1),
       });
       this.hero.gold += bonus + month.income;
-      // 정찰병은 승리 직후 다음 달 적을 살피러 떠난다
+      // 3) 정찰병은 승리 직후 다음 달 적을 살피러 떠난다
       const intel = c.scout(this.stage + 1);
-      const moraleEnd = Math.round(c.morale);
       const scoutLine =
         intel.sent === 0
           ? '🔭 정찰병이 없어 다음 달 적 정보가 없어요'
           : `🔭 정찰병 ${intel.sent}명 출발${intel.lost ? ` → <b>${intel.lost}명 실종</b>` : ' → 전원 귀환'}`;
+      const people =
+        (month.arrivals > 0 ? `🏠 ${month.arrivals}명 합류` : month.arrivals < 0 ? `🏚️ <b>${-month.arrivals}명이 요새를 떠났어요</b>` : '🏠 새로 온 사람 없음') +
+        (month.refugees ? ` · 🧳 <b>겨울을 넘긴 난민 ${month.refugees}명 도착</b>` : '');
       const html = `<h2>STAGE ${this.stage} 클리어!</h2>
-        <p>처치 ${w.kills} · 최고 콤보 ${w.bestCombo}<br>획득 골드 ${w.goldEarned} + 보너스 ${bonus} + 주민 수입 ${month.income}<br>
+        <p>처치 ${w.kills} · 최고 콤보 ${w.bestCombo}<br>골드 ${w.goldEarned} + 보너스 ${bonus} + 잡일 수입 ${month.income}<br>
         레벨 업 ${w.levelsGained}회 → 강화 포인트 ★${this.hero.upgradePoints}</p>
-        <p class="muted">🪖 병사 사기 ${moraleStart} → ${moraleEnd}${w.turretsLost ? ` (포탑 ${w.turretsLost}개 잃음)` : ''} · 숙련 Lv${c.profLevel}<br>
-        🏠 새 주민 ${month.arrivals}명 합류 · 💰 회수 가능한 전리품 ${month.lootGold}G<br>
-        ${scoutLine}</p>
+        ${this.farmReportHtml(fr)}
+        <p class="muted">🪖 사기 ${moraleStart} → ${Math.round(c.morale)}${w.turretsLost ? ` (포탑 ${w.turretsLost}개 잃음)` : ''} · 📣 평판 ${repStart} → ${Math.round(c.reputation)}<br>
+        ${people} · 👥 ${this.population}명<br>
+        💰 회수 가능한 전리품 ${month.lootGold}G · ${scoutLine}</p>
         <button class="mbtn primary" data-act="next">다음 스테이지</button>`;
       this.stage++;
       w.clearTransient();
@@ -402,6 +440,20 @@ export class Game {
         },
       );
     }
+  }
+
+  private farmReportHtml(fr: FarmReport): string {
+    const harvest = Object.entries(fr.harvest)
+      .map(([k, v]) => `${CROPS[k as CropId].icon} ${CROPS[k as CropId].name} +${v}`)
+      .join(' · ');
+    const meal = fr.shortage ? '<b>❗ 굶주림</b>' : `${MEALS[this.farm.meal].icon} ${MEALS[this.farm.meal].name}`;
+    const stamina = fr.stamina ? ` · 💪 ${fr.stamina > 0 ? '+' : ''}${fr.stamina}` : '';
+    const lines = [
+      harvest ? `🌾 수확: ${harvest}` : '',
+      `🍽️ 식사 ${meal} (${fr.need}명분)${fr.diverse ? ' · 다양한 식단 😊' : ''}${stamina}`,
+      ...fr.events.map((e) => `${e.icon} ${e.text}`),
+    ].filter(Boolean);
+    return `<p class="farm-report">${lines.join('<br>')}</p>`;
   }
 
   private togglePause(): void {
@@ -575,6 +627,9 @@ export class Game {
     if (id === 'engineer' || id === 'scout') return this.openRole(id);
     if (id === 'residents') return this.openResidents();
     if (id === 'soldiers') return this.openSoldiers();
+    if (id === 'potato' || id === 'wheat' || id === 'corn' || id === 'rice') return this.openCrop(id);
+    if (id === 'meal') return this.openMeal();
+    if (id === 'storage') return this.openStorage();
     const isPlace = id === 'barricade' || id === 'thorns';
     if (isPlace) {
       const kind = id === 'barricade' ? BARRICADE : THORNS;
@@ -725,12 +780,108 @@ export class Game {
 
   private openResidents(): void {
     const c = this.colony;
+    const rep = Math.round(c.reputation);
+    const next = c.arrivalsFor(c.reputation);
+    const nextText = next > 0 ? `매달 ${next}명 합류` : next === 0 ? '새로 오는 사람 없음' : `<b>매달 ${-next}명 이탈</b>`;
     this.ui.showModal(
       `<h2>🏠 주민 <small>${c.idle}명 대기</small></h2>
-      <p>요새 인구 <b>${c.population}명</b> (공병 ${c.roles.engineer.count} · 정찰병 ${c.roles.scout.count} · 대기 ${c.idle})</p>
-      <p class="muted">대기 중인 주민은 잡일로 1명당 매달 ${COLONY.idleIncome}G를 벌어요.<br>
-      매달 ${COLONY.monthlyArrivals}명이 새로 합류해요. 공병·정찰병 화면에서 +로 배치하세요.<br>
-      <small>앞으로: 농부(단계 2), 과학자(단계 3), 평판에 따른 유입·이탈</small></p>
+      <p>요새 인구 <b>${this.population}명</b><br>
+      <small>대기 ${c.idle} · 공병 ${c.roles.engineer.count} · 정찰병 ${c.roles.scout.count} · 농부 ${this.farm.farmers}</small></p>
+      <p>📣 평판 <b>${rep}</b> → ${nextText}<br>
+      <small>평판 ${COLONY.arrivals.filter((a) => a.n > 0).map((a) => `${a.rep}↑ ${a.n}명`).join(' · ')} · 20 미만이면 이탈</small></p>
+      <p class="muted">북방이라 아무도 오고 싶어하지 않아요. 잘 먹이고(식사·다양한 식단) 사기를 높이면 평판이 올라요.<br>
+      겨울을 넘기면(3월) 난민 ${COLONY.refugees}명이 찾아와요.<br>
+      일이 없는 사람(대기 주민, 밭이 비어 있는 농부)은 잡일로 1명당 매달 ${COLONY.idleIncome}G를 벌어요.</p>
+      <button class="mbtn" data-act="close">닫기</button>`,
+      { close: () => this.ui.hideModal() },
+    );
+  }
+
+  // ───────── 농장 ─────────
+  private openCrop(crop: CropId): void {
+    const f = this.farm;
+    const d = CROPS[crop];
+    const month = monthOf(this.stage);
+    const field = f.fields[crop];
+    let status: string;
+    if (field) status = `🌱 자라는 중 <b>${field.age}/${d.grow}달</b> (${field.planted}명이 심음 → 예상 수확 ${f.expectedYield(crop, field.planted)})`;
+    else if (d.plant.includes(month)) status = `<b>지금이 파종기!</b> 이번 달 전투가 시작될 때 배정된 농부가 심어요.`;
+    else status = `파종기는 ${monthRange(d.plant)}. 지금(${month}월)은 심을 수 없어요.`;
+    const pct = (v: number): string => `${Math.round(v * 100)}%`;
+    this.ui.showModal(
+      `<h2>${d.icon} ${d.name} <small>농사 Lv${f.level}</small></h2>
+      <p class="muted">${d.fact}</p>
+      <p>파종 <b>${monthRange(d.plant)}</b> · 자라는 기간 <b>${d.grow}달</b> · 농부 1명당 <b>${Math.round(d.yield * f.yieldMul)}</b><br>
+      창고 <b>${Math.round(f.stock[crop])}</b> · 매달 <b>${pct(d.spoil)}</b> 썩음</p>
+      <p>${status}</p>
+      <p class="hint">⚠ ${d.disease}: ${d.risk}</p>
+      <div class="stepper">
+        <button class="seg" data-act="minus">−</button>
+        <div class="val"><b>${f.assign[crop]}</b>명<br><small>대기 주민 ${this.colony.idle}명</small></div>
+        <button class="seg" data-act="plus">+</button>
+      </div>
+      <button class="mbtn" data-act="close">닫기</button>`,
+      {
+        minus: () => this.assignFarmer(crop, -1),
+        plus: () => this.assignFarmer(crop, 1),
+        close: () => {
+          this.ui.hideModal();
+          this.refreshPrepButtons();
+        },
+      },
+    );
+  }
+
+  private assignFarmer(crop: CropId, delta: number): void {
+    if (delta > 0 && this.colony.idle < delta) return this.ui.toast('대기 중인 주민이 없어요');
+    if (delta < 0 && this.farm.assign[crop] < -delta) return this.ui.toast('더 뺄 농부가 없어요');
+    this.farm.assign[crop] += delta;
+    this.colony.idle -= delta;
+    this.saveSession();
+    this.openCrop(crop);
+  }
+
+  private openMeal(): void {
+    const f = this.farm;
+    const eaters = this.eaters;
+    const acts: Record<string, () => void> = { close: () => this.ui.hideModal() };
+    const rows = MEAL_IDS.map((id) => {
+      const m = MEALS[id];
+      const need = Math.round(eaters * m.mul * 10) / 10;
+      const months = need > 0 ? (f.totalStock / need).toFixed(1) : '-';
+      acts[id] = () => {
+        f.meal = id;
+        this.saveSession();
+        this.refreshPrepButtons();
+        this.openMeal();
+      };
+      const fx = `사기 ${m.morale >= 0 ? '+' : ''}${m.morale} · 💪 +${m.stamina} · 평판 ${m.rep >= 0 ? '+' : ''}${m.rep}`;
+      return `<button class="mbtn upg ${f.meal === id ? 'primary' : ''}" data-act="${id}"><span class="ic">${m.icon}</span>
+        <span><b>${m.name}</b> <small>${need}명분/달 · ${months}달치</small><br><small>${fx}</small></span></button>`;
+    }).join('');
+    this.ui.showModal(
+      `<h2>🍲 식사 <small>먹는 사람 ${eaters}명 (병사 ${this.colony.soldierEaters(this.world.turrets.length)} 포함)</small></h2>
+      ${rows}
+      <p class="muted">썩기 쉬운 것(감자→옥수수→밀→쌀)부터 먹되, 한 작물이 한 끼의 절반을 넘지 않게 섞어요.<br>
+      3종 이상 고루 먹으면 사기 +${FARM.diversity.morale}, 평판 +${FARM.diversity.rep}.<br>
+      식량이 모자라면 굶주림: 사기 ${FARM.shortage.morale}, 💪 ${FARM.shortage.stamina}, 평판 ${FARM.shortage.rep}, ${FARM.shortage.leave}명 이탈.</p>
+      <button class="mbtn" data-act="close">닫기</button>`,
+      acts,
+    );
+  }
+
+  private openStorage(): void {
+    const f = this.farm;
+    const rows = CROP_IDS.map((k) => {
+      const d = CROPS[k];
+      return `<div class="enemy-row"><span class="ic">${d.icon}</span><div><b>${d.name}</b> ${Math.round(f.stock[k])} <small>· 매달 ${Math.round(d.spoil * 100)}% 썩음 · 농부 ${f.assign[k]}명</small></div></div>`;
+    }).join('');
+    this.ui.showModal(
+      `<h2>📦 창고 <small>${calendarLabel(this.stage)}</small></h2>
+      ${rows}
+      <p>합계 <b>${Math.round(f.totalStock)}</b> · 이번 달 소비 약 ${f.need(this.eaters)} → <b>${this.foodMonths.toFixed(1)}달치</b></p>
+      <p class="muted">❄️ 11월 말 첫서리에 밭에 남은 작물은 얼어 죽고, 12~2월엔 농사를 못 지어요.<br>
+      봄 첫 수확(감자) 전까지 버틸 밀·쌀을 가을에 비축하세요. (보릿고개)</p>
       <button class="mbtn" data-act="close">닫기</button>`,
       { close: () => this.ui.hideModal() },
     );
@@ -817,6 +968,18 @@ export class Game {
         return `${c.idle}명 대기 · 총 ${c.population}명`;
       case 'soldiers':
         return `사기 ${Math.round(c.morale)} · 숙련 Lv${c.profLevel}`;
+      case 'potato':
+      case 'wheat':
+      case 'corn':
+      case 'rice': {
+        const f = this.farm.fields[id];
+        const state = f ? `🌱${f.age}/${CROPS[id].grow}` : CROPS[id].plant.includes(monthOf(this.stage)) ? '파종기' : `${monthRange(CROPS[id].plant)}`;
+        return `농부 ${this.farm.assign[id]} · ${state}`;
+      }
+      case 'meal':
+        return `${MEALS[this.farm.meal].icon} ${MEALS[this.farm.meal].name}`;
+      case 'storage':
+        return `🍞 ${this.foodMonths.toFixed(1)}달치`;
       default:
         return undefined;
     }
@@ -830,6 +993,10 @@ export class Game {
     }
     const pts = this.hero.upgradePoints;
     this.ui.setTabBadge('hero', pts > 0 ? `★${pts}` : '');
+    // 파종기인데 아무도 안 심은 작물이 있으면 농장 탭에 🌱, 식량이 2달치 미만이면 ⚠
+    const month = monthOf(this.stage);
+    const sowable = CROP_IDS.some((k) => CROPS[k].plant.includes(month) && !this.farm.fields[k]);
+    this.ui.setTabBadge('farm', this.foodMonths < 2 ? '⚠' : sowable ? '🌱' : '');
   }
 
   // ───────── 저장 ─────────
@@ -841,6 +1008,7 @@ export class Game {
       turrets: this.world.turrets.map((t) => ({ kind: t.kind, slot: t.slot, hp: t.hp })),
       obstacles: this.world.obstacles.map((o) => ({ kind: o.kind, x: o.x, dy: o.dy, hp: o.hp })),
       colony: this.colony.toData(),
+      farm: this.farm.toData(),
     };
   }
 
@@ -873,6 +1041,7 @@ export class Game {
     this.wall.hp = d.wall.hp;
     this.wall.maxHp = d.wall.maxHp;
     this.colony.fromData(d.colony);
+    this.farm.fromData(d.farm);
     this.world.restore(d.turrets, d.obstacles);
   }
 

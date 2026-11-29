@@ -11,14 +11,16 @@ export type PrepId =
   | 'repair' | 'barricade' | 'thorns' | 'cannon' | 'ballista' | 'loot'
   | 'upgrade' | 'rest' | 'sleep' | 'train'
   | 'engineer' | 'scout' | 'residents' | 'soldiers'
+  | 'potato' | 'wheat' | 'corn' | 'rice' | 'meal' | 'storage'
   | 'start';
 
-/** 준비 화면의 탭. 단계가 진행되면 농장·연구·영웅 탭이 추가된다 (D34). */
-export type PrepTab = 'defense' | 'people' | 'hero';
+/** 준비 화면의 탭. 단계가 진행되면 연구·영웅 탭이 추가된다 (D34). */
+export type PrepTab = 'defense' | 'people' | 'farm' | 'hero';
 
 export const PREP_TABS: { id: PrepTab; icon: string; name: string }[] = [
   { id: 'defense', icon: '🛡️', name: '방어' },
   { id: 'people', icon: '👥', name: '인원' },
+  { id: 'farm', icon: '🌾', name: '농장' },
   { id: 'hero', icon: '🧙', name: '주인공' },
 ];
 
@@ -50,6 +52,13 @@ export const PREP_ACTIONS: PrepAction[] = [
   { id: 'scout', tab: 'people', icon: '🔭', name: '정찰병', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
   { id: 'residents', tab: 'people', icon: '🏠', name: '주민', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
   { id: 'soldiers', tab: 'people', icon: '🪖', name: '병사', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
+  // 농장: 누르면 상세·배치 창 (농부는 7일 동안 자동으로 일한다)
+  { id: 'potato', tab: 'farm', icon: '🥔', name: '감자', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
+  { id: 'wheat', tab: 'farm', icon: '🌾', name: '밀', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
+  { id: 'corn', tab: 'farm', icon: '🌽', name: '옥수수', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
+  { id: 'rice', tab: 'farm', icon: '🍚', name: '쌀', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
+  { id: 'meal', tab: 'farm', icon: '🍲', name: '식사', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
+  { id: 'storage', tab: 'farm', icon: '📦', name: '창고', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
   // 주인공: 주인공의 7일을 쓴다
   { id: 'upgrade', tab: 'hero', icon: '⭐', name: '스킬 강화', days: 0.5, gold: 0, stamina: 0, labor: 0, sub: '반나절 · ★0' },
   { id: 'rest', tab: 'hero', icon: '☕', name: '휴식', days: 0.5, gold: 0, stamina: 0, labor: 0, sub: '반나절 · 💪+35 🧠+12' },

@@ -15,12 +15,25 @@ export const ROLE_DEFS: Record<RoleId, { name: string; icon: string; work: strin
 
 /** 밸런스 수치 (초안). 바꾸면 docs/gameArchitecture.md도 같이 고친다. */
 export const COLONY = {
-  start: { idle: 6, engineer: 4, scout: 2, morale: 60 },
+  /** 시작 인원: 주민 2 + 공병 4 + 정찰병 2 (+ 농부 4는 farm.ts) = 12명 */
+  start: { idle: 2, engineer: 4, scout: 2, morale: 60, reputation: 50 },
   maxRoleLevel: 10,
   /** 공병 레벨당 노동 효율 +15% */
   laborPerLevel: 0.15,
-  /** 매달 합류하는 인원 (단계 2부터 평판에 따라 달라질 예정) */
-  monthlyArrivals: 2,
+  /** 평판 → 매달 합류 인원. 위에서부터 처음 만족하는 줄 (음수 = 이탈) */
+  arrivals: [
+    { rep: 80, n: 3 },
+    { rep: 60, n: 2 },
+    { rep: 40, n: 1 },
+    { rep: 20, n: 0 },
+    { rep: -1, n: -1 },
+  ],
+  /** 평판 기준선: 북방이라 가만히 있으면 매달 이만큼 떨어진다 */
+  repBaseline: -2,
+  /** 겨울이 끝나면(3월) 난민 도착 (죽음의 소용돌이 안전장치, D35) */
+  refugees: 4,
+  /** 숨은 병사도 밥을 먹는다: 기본 + 포탑 1개당 */
+  soldierEaters: { base: 2, perTurret: 1 },
   /** 일 없는 주민 1명이 한 달에 버는 골드 */
   idleIncome: 3,
   /** 위험 확률은 레벨마다 기본값의 12%씩 줄어든다 (Lv9 ≈ 4%만 남음) */
@@ -65,6 +78,7 @@ export interface ColonyData {
   idle: number;
   roles: Record<RoleId, RoleData>;
   soldiers: { morale: number; profXp: number };
+  reputation: number;
   loot: { gold: number; kinds: number[] };
   intel: IntelData | null;
 }
@@ -78,6 +92,7 @@ export function defaultColonyData(): ColonyData {
       scout: { count: s.scout, level: 1, xp: 0 },
     },
     soldiers: { morale: s.morale, profXp: 0 },
+    reputation: s.reputation,
     loot: { gold: 0, kinds: [] },
     intel: null,
   };
@@ -85,8 +100,11 @@ export function defaultColonyData(): ColonyData {
 
 export interface MonthReport {
   moraleDelta: number;
+  repDelta: number;
   income: number;
+  /** 평판에 따른 합류(+) 또는 이탈(-) */
   arrivals: number;
+  refugees: number;
   lootGold: number;
 }
 
@@ -105,6 +123,7 @@ export class Colony {
   roles: Record<RoleId, RoleData> = defaultColonyData().roles;
   morale = 60;
   profXp = 0;
+  reputation = 50;
   lootGold = 0;
   lootKinds: number[] = [];
   intel: IntelData | null = null;
@@ -117,8 +136,32 @@ export class Colony {
     this.fromData(defaultColonyData());
   }
 
+  /** 주민 + 공병 + 정찰병 (농부는 farm.ts가 따로 센다) */
   get population(): number {
     return this.idle + this.roles.engineer.count + this.roles.scout.count;
+  }
+
+  /** 사람을 잃을 때: 대기 주민 → 정찰병 → 공병 순서로 뺀다. 실제로 뺀 수 반환 */
+  removePeople(n: number): number {
+    let left = n;
+    const take = (avail: number): number => {
+      const k = Math.min(avail, left);
+      left -= k;
+      return k;
+    };
+    this.idle -= take(this.idle);
+    this.roles.scout.count -= take(this.roles.scout.count);
+    this.roles.engineer.count -= take(this.roles.engineer.count);
+    return n - left;
+  }
+
+  arrivalsFor(rep: number): number {
+    for (const a of COLONY.arrivals) if (rep >= a.rep) return a.n;
+    return -1;
+  }
+
+  soldierEaters(turrets: number): number {
+    return COLONY.soldierEaters.base + COLONY.soldierEaters.perTurret * turrets;
   }
 
   // ───────── 역할 ─────────
@@ -259,18 +302,49 @@ export class Colony {
   }
 
   // ───────── 한 달 마무리 (스테이지 승리 후) ─────────
-  endMonth(r: { goldEarned: number; kinds: number[]; wallRatio: number; turretsLost: number }): MonthReport {
+  /**
+   * 사기·평판·수입·합류를 정리한다 (D33).
+   * 평판 변화 = 식사(farm이 계산한 repFromFood) + (사기-50)/10 + 북방 기준선
+   * idleWorkers: 일이 없는 사람 수 (대기 주민 + 지금 밭이 없는 농부) → 잡일 수입
+   * nextMonth: 다음 달(실제 달). 3월이면 겨울을 버틴 대가로 난민이 온다.
+   */
+  endMonth(r: {
+    goldEarned: number;
+    kinds: number[];
+    wallRatio: number;
+    turretsLost: number;
+    moraleFromFood: number;
+    repFromFood: number;
+    idleWorkers: number;
+    nextMonth: number;
+  }): MonthReport {
     const before = this.morale;
     this.addMorale(COLONY.moraleWin + (r.wallRatio >= 0.8 ? COLONY.moraleCleanWin : 0));
     this.addMorale(COLONY.moraleTurretLost * r.turretsLost);
     this.addMorale(COLONY.moraleDrift);
+    this.addMorale(r.moraleFromFood);
     this.profXp += COLONY.profXpBattle;
     this.lootGold = Math.round(r.goldEarned * COLONY.lootShare);
     this.lootKinds = [...r.kinds];
-    const income = this.idle * COLONY.idleIncome;
-    const arrivals = COLONY.monthlyArrivals;
-    this.idle += arrivals;
-    return { moraleDelta: this.morale - before, income, arrivals, lootGold: this.lootGold };
+    const income = r.idleWorkers * COLONY.idleIncome;
+
+    const repBefore = this.reputation;
+    const repDelta = r.repFromFood + (this.morale - 50) / 10 + COLONY.repBaseline;
+    this.reputation = Math.max(0, Math.min(100, Math.round((this.reputation + repDelta) * 10) / 10));
+
+    let arrivals = this.arrivalsFor(this.reputation);
+    if (arrivals > 0) this.idle += arrivals;
+    else if (arrivals < 0) arrivals = -this.removePeople(-arrivals);
+    const refugees = r.nextMonth === 3 ? COLONY.refugees : 0;
+    this.idle += refugees;
+    return {
+      moraleDelta: this.morale - before,
+      repDelta: this.reputation - repBefore,
+      income,
+      arrivals,
+      refugees,
+      lootGold: this.lootGold,
+    };
   }
 
   // ───────── 저장 ─────────
@@ -279,6 +353,7 @@ export class Colony {
       idle: this.idle,
       roles: { engineer: { ...this.roles.engineer }, scout: { ...this.roles.scout } },
       soldiers: { morale: this.morale, profXp: this.profXp },
+      reputation: this.reputation,
       loot: { gold: this.lootGold, kinds: [...this.lootKinds] },
       intel: this.intel ? { ...this.intel, kindKnown: [...this.intel.kindKnown], countKnown: [...this.intel.countKnown] } : null,
     };
@@ -289,6 +364,7 @@ export class Colony {
     this.roles = { engineer: { ...d.roles.engineer }, scout: { ...d.roles.scout } };
     this.morale = d.soldiers.morale;
     this.profXp = d.soldiers.profXp;
+    this.reputation = d.reputation ?? COLONY.start.reputation;
     this.lootGold = d.loot.gold;
     this.lootKinds = [...d.loot.kinds];
     this.intel = d.intel ? { ...d.intel, kindKnown: [...d.intel.kindKnown], countKnown: [...d.intel.countKnown] } : null;
