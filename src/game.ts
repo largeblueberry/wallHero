@@ -3,20 +3,22 @@
 import { calendarLabel, monthOf, monthRange } from './calendar';
 import { COLONY, Colony, ROLE_DEFS } from './colony';
 import { CROPS, CROP_IDS, FARM, Farm, MEALS, MEAL_IDS } from './farm';
-import type { CropId, FarmReport } from './farm';
+import type { CropId, FarmReport, MealId } from './farm';
 import type { RoleId } from './colony';
 import { AIR, WORLD_W, clamp, computeLayout, layout } from './config';
 import { BALLISTA, BARRICADE, CANNON, ENEMY_DEFS, OBSTACLE_DEFS, THORNS, stageCounts } from './defs';
 import { HAPTIC, setKeepAwake, vibrate } from './device';
 import { Hero, Wall, rollUpgrades } from './hero';
 import { InputManager } from './input';
-import { PREP_ACTIONS, PrepPhase } from './prep';
+import { PREP_ACTIONS, PrepPhase, costText } from './prep';
 import type { PrepAction, PrepId } from './prep';
 import { Renderer } from './render';
 import { clearSession, readSave, readSession, writeSave, writeSession } from './save';
 import type { SaveData, SessionData } from './save';
 import { SENSITIVITIES, loadSettings, saveSettings, settings } from './settings';
 import { UI } from './ui';
+import { FortressView } from './ui/fortress';
+import type { PrepTab } from './prep';
 import { World } from './world';
 import type { WorldEvent } from './world';
 
@@ -40,6 +42,7 @@ export class Game {
   readonly input: InputManager;
   readonly renderer: Renderer;
   readonly ui: UI;
+  readonly fortress: FortressView;
   aimX = WORLD_W / 2;
   aimY = 300;
   clock = 0;
@@ -51,7 +54,6 @@ export class Game {
   private last = 0;
   private fpsTime = 0;
   private fpsFrames = 0;
-  private uiTimer = 0;
   private autosaveTimer = AUTOSAVE_INTERVAL;
   /** 설정 화면을 닫을 때 돌아갈 화면 */
   private settingsBack: () => void = () => {};
@@ -63,9 +65,10 @@ export class Game {
     this.input = new InputManager(canvas);
     this.ui = new UI({
       onSkill: (i) => this.useSkill(i),
-      onPrep: (id) => this.prepAction(id as PrepId),
+      onPlace: (what) => this.placeBarAction(what),
       onPause: () => this.togglePause(),
     });
+    this.fortress = new FortressView((act, arg) => this.fortressAct(act, arg));
     this.world.onEvent = (e) => this.onWorldEvent(e);
     window.addEventListener('resize', () => this.resize());
     // 안드로이드는 백그라운드 앱을 예고 없이 종료할 수 있다 → 숨겨지는 순간 저장
@@ -114,7 +117,8 @@ export class Game {
     else if (!this.ui.modalOpen && this.state === 'prep') this.updatePrep(dt);
     else this.input.clearFrame();
 
-    this.renderer.draw(this);
+    // 요새 화면이 전장을 가리고 있으면 그리지 않는다 (준비 단계 배터리 절약)
+    if (!this.fortress.visible) this.renderer.draw(this);
     if (this.state === 'battle') this.ui.updateSkills(this.hero);
     requestAnimationFrame(this.frame);
   };
@@ -189,6 +193,7 @@ export class Game {
     setKeepAwake(false);
     this.world.clearTransient();
     this.ui.showBar('none');
+    this.fortress.show(false);
     const session = readSession();
     const save = readSave();
     let cont = '';
@@ -202,7 +207,7 @@ export class Game {
       `<h1>🏰 wallHero</h1>
       <p class="center">성벽 위의 영웅이 되어 몰려오는 적을 막아내세요.</p>
       <ul class="howto">
-        <li><b>준비 단계</b> 7일 동안 수리, 장애물·포탑 설치, 휴식, 스킬 강화. 행동마다 시간이 흘러요.</li>
+        <li><b>준비 단계</b> 요새 화면에서 7일 동안 방어·인원·농사·주인공을 돌봐요. 행동할 때만 시간이 흘러요.</li>
         <li><b>전투</b> 화면을 스와이프하면 조준경이 움직이고, 아래 스킬 버튼으로 조준경에 발사해요. <small>(PC: 방향키·WASD + 숫자 1~6)</small></li>
         <li><b>공중 유닛</b>은 장애물을 무시하고, 땅에 닿는 공격(화염방사기·화염구·독늪)에 맞지 않아요.</li>
         <li><b>정신력</b>이 떨어지면 헛것이 보이고 조준이 흔들려요.</li>
@@ -276,7 +281,16 @@ export class Game {
     this.state = 'briefing';
     this.world.clearTransient();
     this.ui.showBar('none');
+    this.fortress.show(false);
     stageCounts(this.stage, this.upcoming);
+    this.ui.showModal(
+      `${this.briefingHtml()}<button class="mbtn primary" data-act="prep">게임 준비 (7일)</button>`,
+      { prep: () => this.startPrep() },
+    );
+  }
+
+  /** 정찰 보고 본문. 브리핑 모달과 요새 화면의 정찰 시트가 같이 쓴다. */
+  private briefingHtml(): string {
     let rows = '';
     let hasAir = false;
     this.upcoming.forEach((c, kind) => {
@@ -297,15 +311,11 @@ export class Game {
     const airHint = hasAir
       ? '<p class="hint">⚠ 공중 유닛은 장애물을 무시하고 포탑부터 노려요. 화염 계열은 닿지 않으니 대공 포탑·화살·번개창·미사일로 대비하세요.</p>'
       : '';
-    this.ui.showModal(
-      `<h2>STAGE ${this.stage} 정찰 보고</h2>
+    return `<h2>STAGE ${this.stage} 정찰 보고</h2>
       <p class="muted">${calendarLabel(this.stage)} · ${this.scoutSummary()}</p>
       ${rows}${airHint}
       <p class="muted">성벽 ${Math.ceil(this.wall.hp)}/${this.wall.maxHp} · 💰 ${this.hero.gold} · ★${this.hero.upgradePoints}<br>
-      👥 ${this.population}명 · 🍞 식량 ${this.foodMonths.toFixed(1)}달치 · 📣 평판 ${Math.round(this.colony.reputation)}</p>
-      <button class="mbtn primary" data-act="prep">게임 준비 (7일)</button>`,
-      { prep: () => this.startPrep() },
-    );
+      👥 ${this.population}명 · 🍞 식량 ${this.foodMonths.toFixed(1)}달치 · 📣 평판 ${Math.round(this.colony.reputation)}</p>`;
   }
 
   private scoutSummary(): string {
@@ -320,16 +330,18 @@ export class Game {
   private enterPrepView(): void {
     this.state = 'prep';
     this.prep.placing = null;
-    this.ui.showBar('prep');
+    this.ui.showBar('none');
     this.aimX = WORLD_W / 2;
     this.aimY = layout.fieldTop + 100;
-    this.refreshPrepButtons();
+    this.fortress.show(true);
+    this.refreshFortress();
     setKeepAwake(true);
   }
 
   private enterBattleView(): void {
     this.state = 'battle';
     this.prep.placing = null;
+    this.fortress.show(false);
     this.ui.showBar('skills');
     this.ui.refreshSkillLabels(this.hero);
     this.crossX = WORLD_W / 2;
@@ -340,7 +352,7 @@ export class Game {
   private startPrep(): void {
     this.prep.start(this.colony.laborPerMonth);
     this.ui.hideModal();
-    this.ui.setPrepTab('defense');
+    this.fortress.tab = 'defense';
     this.enterPrepView();
     this.saveSession();
     this.ui.toast('적 도착까지 7일. 행동할 때만 시간이 흘러요');
@@ -530,7 +542,7 @@ export class Game {
     this.openSettings(this.settingsBack);
   }
 
-  // ───────── 준비 단계 ─────────
+  // ───────── 준비 단계 (요새 화면) ─────────
   private updatePrep(dt: number): void {
     this.clock += dt;
     this.input.resetDrag();
@@ -542,18 +554,113 @@ export class Game {
       this.startBattle();
       return;
     }
-    this.uiTimer -= dt;
-    if (this.uiTimer <= 0) {
-      this.uiTimer = 0.2;
-      this.refreshPrepButtons();
-    }
     this.tickAutosave(dt);
   }
 
-  private action(id: PrepId): PrepAction {
-    return PREP_ACTIONS.find((a) => a.id === id)!;
+  /** 요새 화면(또는 배치 중이면 배치 바)을 다시 그린다. 무언가 바뀔 때마다 부른다. */
+  private refreshFortress(): void {
+    if (this.state !== 'prep') return;
+    if (this.prep.placing !== null) this.refreshPlaceBar();
+    else this.fortress.render(this);
   }
 
+  /** 요새 화면의 버튼들 (ui/fortress.ts의 data-act / data-arg) */
+  private fortressAct(act: string, arg: string): void {
+    if (this.state !== 'prep' || this.ui.modalOpen) return;
+    switch (act) {
+      case 'tab':
+        this.fortress.tab = arg as PrepTab;
+        break;
+      case 'do':
+        return this.prepAction(arg as PrepId);
+      case 'start':
+        return this.startBattle();
+      case 'place':
+        return this.enterPlacement(BARRICADE);
+      case 'pause':
+        return this.togglePause();
+      case 'settings':
+        return this.openSettings(() => this.ui.hideModal());
+      case 'intel':
+        return this.ui.showSheet(`${this.briefingHtml()}<button class="mbtn" data-act="close">닫기</button>`);
+      case 'info':
+        return this.openInfo(arg);
+      case 'role': {
+        const [role, d] = arg.split(':');
+        return this.assignRole(role as RoleId, Number(d));
+      }
+      case 'farmer': {
+        const [crop, d] = arg.split(':');
+        return this.assignFarmer(crop as CropId, Number(d));
+      }
+      case 'meal':
+        this.farm.meal = arg as MealId;
+        this.saveSession();
+        break;
+    }
+    this.refreshFortress();
+  }
+
+  // ───────── 장애물 배치 (전장 보기) ─────────
+  private enterPlacement(kind: number): void {
+    this.prep.placing = kind;
+    this.fortress.show(false);
+    this.ui.showBar('place');
+    this.refreshPlaceBar();
+    this.ui.toast('노란 영역을 탭해서 설치 · 끝나면 ✅ 완료');
+  }
+
+  private placeBarAction(what: string): void {
+    if (this.state !== 'prep' || this.ui.modalOpen) return;
+    if (what === 'done') {
+      this.prep.placing = null;
+      this.ui.showBar('none');
+      this.fortress.show(true);
+      this.refreshFortress();
+      return;
+    }
+    this.prep.placing = what === 'barricade' ? BARRICADE : THORNS;
+    this.refreshPlaceBar();
+  }
+
+  private refreshPlaceBar(): void {
+    const sub = (kind: number, id: PrepId): string =>
+      `${this.world.obstacleCount(kind)}/${OBSTACLE_DEFS[kind].max} · ${costText(PREP_ACTIONS[id])}`;
+    this.ui.updatePlaceBar(this.prep.placing, {
+      barricade: sub(BARRICADE, 'barricade'),
+      thorns: sub(THORNS, 'thorns'),
+      done: `🔨${this.prep.labor} · 💰${this.hero.gold}`,
+    });
+  }
+
+  private tryPlace(x: number, y: number): void {
+    const kind = this.prep.placing;
+    if (kind === null) return;
+    if (x < 10 || x > WORLD_W - 10 || y < layout.buildMinY || y > layout.buildMaxY) {
+      this.ui.toast('노란 영역 안에 설치하세요');
+      return;
+    }
+    const id: PrepId = kind === BARRICADE ? 'barricade' : 'thorns';
+    const err = this.actionBlock(id);
+    if (err) {
+      this.ui.toast(err);
+      return;
+    }
+    const r = OBSTACLE_DEFS[kind].radius;
+    for (const o of this.world.obstacles) {
+      if (o.kind === kind && Math.hypot(o.x - x, o.y - y) < (o.radius + r) * 0.7) {
+        this.ui.toast('너무 가까워요');
+        return;
+      }
+    }
+    this.world.addObstacle(kind, x, y);
+    vibrate(HAPTIC.light);
+    this.pay(PREP_ACTIONS[id]);
+    this.refreshPlaceBar();
+    this.saveSession();
+  }
+
+  // ───────── 비용과 행동 ─────────
   private cantAfford(a: PrepAction): string | null {
     if (this.hero.gold < a.gold) return '골드가 부족해요';
     if (this.hero.stamina < a.stamina) return '스태미나가 부족해요 (휴식 필요)';
@@ -582,9 +689,9 @@ export class Game {
     vibrate(HAPTIC.levelUp);
   }
 
-  /** 버튼을 눌렀을 때 실패 사유 (없으면 null) */
-  private blockReason(id: PrepId): string | null {
-    const a = this.action(id);
+  /** 행동을 못 하는 이유 (없으면 null). 요새 화면이 버튼을 흐리게 할 때도 쓴다. */
+  actionBlock(id: PrepId): string | null {
+    const a = PREP_ACTIONS[id];
     switch (id) {
       case 'barricade':
       case 'thorns': {
@@ -613,46 +720,20 @@ export class Game {
       case 'train':
         if (this.colony.profLevel >= COLONY.maxProfLevel) return '병사 숙련도가 최고 수준이에요';
         return this.cantAfford(a);
-      default:
-        return null;
     }
   }
 
   private prepAction(id: PrepId): void {
     if (this.state !== 'prep' || this.ui.modalOpen) return;
-    if (id === 'start') {
-      this.startBattle();
-      return;
-    }
-    if (id === 'engineer' || id === 'scout') return this.openRole(id);
-    if (id === 'residents') return this.openResidents();
-    if (id === 'soldiers') return this.openSoldiers();
-    if (id === 'potato' || id === 'wheat' || id === 'corn' || id === 'rice') return this.openCrop(id);
-    if (id === 'meal') return this.openMeal();
-    if (id === 'storage') return this.openStorage();
-    const isPlace = id === 'barricade' || id === 'thorns';
-    if (isPlace) {
-      const kind = id === 'barricade' ? BARRICADE : THORNS;
-      if (this.prep.placing === kind) {
-        this.prep.placing = null;
-        this.ui.toast('설치 모드 종료');
-        this.refreshPrepButtons();
-        return;
-      }
-    }
-    const err = this.blockReason(id);
+    if (id === 'barricade' || id === 'thorns') return this.enterPlacement(id === 'barricade' ? BARRICADE : THORNS);
+    const err = this.actionBlock(id);
     if (err) {
       this.ui.toast(err);
       return;
     }
-    const a = this.action(id);
+    const a = PREP_ACTIONS[id];
     const h = this.hero;
     switch (id) {
-      case 'barricade':
-      case 'thorns':
-        this.prep.placing = id === 'barricade' ? BARRICADE : THORNS;
-        this.ui.toast('노란 영역을 탭해서 설치 (버튼을 다시 누르면 종료)');
-        break;
       case 'cannon':
       case 'ballista':
         this.world.addTurret(id === 'cannon' ? CANNON : BALLISTA);
@@ -686,11 +767,33 @@ export class Game {
         this.collectLoot(a);
         break;
     }
-    this.refreshPrepButtons();
+    this.refreshFortress();
     this.saveSession();
   }
 
-  // ───────── 인원 ─────────
+  private openUpgrade(): void {
+    const opts = rollUpgrades(this.hero, this.wall);
+    const acts: Record<string, () => void> = {
+      cancel: () => this.ui.hideModal(),
+    };
+    let html = '<h2>⭐ 스킬 강화</h2><p class="muted">하나를 선택하세요 (반나절 · ★1)</p>';
+    opts.forEach((o, i) => {
+      html += `<button class="mbtn upg" data-act="u${i}"><span class="ic">${o.icon}</span><span><b>${o.title}</b><br><small>${o.desc}</small></span></button>`;
+      acts[`u${i}`] = () => {
+        this.hero.upgradePoints--;
+        this.pay(PREP_ACTIONS.upgrade);
+        o.apply();
+        this.ui.hideModal();
+        this.ui.toast(`${o.icon} ${o.title}!`);
+        vibrate(HAPTIC.levelUp);
+        this.refreshFortress();
+        this.saveSession();
+      };
+    });
+    html += '<button class="mbtn" data-act="cancel">나중에</button>';
+    this.ui.showModal(html, acts);
+  }
+
   /** 전리품 회수: 일정 확률로 완전히 죽지 않은 몬스터의 기습 (D28) */
   private collectLoot(a: PrepAction): void {
     const c = this.colony;
@@ -720,45 +823,12 @@ export class Game {
       ok: () => {
         this.ui.hideModal();
         this.roleLevelToast('engineer', res.levelUps);
-        this.refreshPrepButtons();
+        this.refreshFortress();
       },
     });
   }
 
-  private openRole(role: RoleId): void {
-    const c = this.colony;
-    const r = c.roles[role];
-    const d = ROLE_DEFS[role];
-    const pct = (v: number): string => `${Math.round(v * 100)}%`;
-    const stats =
-      role === 'engineer'
-        ? `이번 달 노동력 <b>🔨${this.prep.labor} / ${this.prep.laborMax}</b> (1명당 ${c.laborPerEngineer}인일)<br>
-           전리품 회수 기습 위험 <b>${pct(c.lootRiskChance)}</b>`
-        : `정찰 중 사망 위험 <b>${pct(c.scoutDeathChance)}</b> (1명당)<br>
-           정보 하나를 <b>${c.scoutRedundancy}명</b>이 나눠 들고 감 (많을수록 정보가 덜 사라짐)<br>
-           <small>배치 변경은 다음 정찰(스테이지 클리어 직후)부터 반영</small>`;
-    const xpLine = r.level >= COLONY.maxRoleLevel ? '최고 레벨' : `경험 ${r.xp}/${c.xpToNext(r.level)}`;
-    this.ui.showModal(
-      `<h2>${d.icon} ${d.name} <small>Lv${r.level} · ${xpLine}</small></h2>
-      <p class="muted">${d.work}</p>
-      <p>${stats}</p>
-      <div class="stepper">
-        <button class="seg" data-act="minus">−</button>
-        <div class="val"><b>${r.count}</b>명<br><small>대기 주민 ${c.idle}명</small></div>
-        <button class="seg" data-act="plus">+</button>
-      </div>
-      <button class="mbtn" data-act="close">닫기</button>`,
-      {
-        minus: () => this.assignRole(role, -1),
-        plus: () => this.assignRole(role, 1),
-        close: () => {
-          this.ui.hideModal();
-          this.refreshPrepButtons();
-        },
-      },
-    );
-  }
-
+  // ───────── 인원·농부 배치 (카드의 −/+) ─────────
   private assignRole(role: RoleId, delta: number): void {
     const c = this.colony;
     if (!c.canAssign(role, delta)) {
@@ -775,61 +845,7 @@ export class Game {
     }
     c.assign(role, delta);
     this.saveSession();
-    this.openRole(role);
-  }
-
-  private openResidents(): void {
-    const c = this.colony;
-    const rep = Math.round(c.reputation);
-    const next = c.arrivalsFor(c.reputation);
-    const nextText = next > 0 ? `매달 ${next}명 합류` : next === 0 ? '새로 오는 사람 없음' : `<b>매달 ${-next}명 이탈</b>`;
-    this.ui.showModal(
-      `<h2>🏠 주민 <small>${c.idle}명 대기</small></h2>
-      <p>요새 인구 <b>${this.population}명</b><br>
-      <small>대기 ${c.idle} · 공병 ${c.roles.engineer.count} · 정찰병 ${c.roles.scout.count} · 농부 ${this.farm.farmers}</small></p>
-      <p>📣 평판 <b>${rep}</b> → ${nextText}<br>
-      <small>평판 ${COLONY.arrivals.filter((a) => a.n > 0).map((a) => `${a.rep}↑ ${a.n}명`).join(' · ')} · 20 미만이면 이탈</small></p>
-      <p class="muted">북방이라 아무도 오고 싶어하지 않아요. 잘 먹이고(식사·다양한 식단) 사기를 높이면 평판이 올라요.<br>
-      겨울을 넘기면(3월) 난민 ${COLONY.refugees}명이 찾아와요.<br>
-      일이 없는 사람(대기 주민, 밭이 비어 있는 농부)은 잡일로 1명당 매달 ${COLONY.idleIncome}G를 벌어요.</p>
-      <button class="mbtn" data-act="close">닫기</button>`,
-      { close: () => this.ui.hideModal() },
-    );
-  }
-
-  // ───────── 농장 ─────────
-  private openCrop(crop: CropId): void {
-    const f = this.farm;
-    const d = CROPS[crop];
-    const month = monthOf(this.stage);
-    const field = f.fields[crop];
-    let status: string;
-    if (field) status = `🌱 자라는 중 <b>${field.age}/${d.grow}달</b> (${field.planted}명이 심음 → 예상 수확 ${f.expectedYield(crop, field.planted)})`;
-    else if (d.plant.includes(month)) status = `<b>지금이 파종기!</b> 이번 달 전투가 시작될 때 배정된 농부가 심어요.`;
-    else status = `파종기는 ${monthRange(d.plant)}. 지금(${month}월)은 심을 수 없어요.`;
-    const pct = (v: number): string => `${Math.round(v * 100)}%`;
-    this.ui.showModal(
-      `<h2>${d.icon} ${d.name} <small>농사 Lv${f.level}</small></h2>
-      <p class="muted">${d.fact}</p>
-      <p>파종 <b>${monthRange(d.plant)}</b> · 자라는 기간 <b>${d.grow}달</b> · 농부 1명당 <b>${Math.round(d.yield * f.yieldMul)}</b><br>
-      창고 <b>${Math.round(f.stock[crop])}</b> · 매달 <b>${pct(d.spoil)}</b> 썩음</p>
-      <p>${status}</p>
-      <p class="hint">⚠ ${d.disease}: ${d.risk}</p>
-      <div class="stepper">
-        <button class="seg" data-act="minus">−</button>
-        <div class="val"><b>${f.assign[crop]}</b>명<br><small>대기 주민 ${this.colony.idle}명</small></div>
-        <button class="seg" data-act="plus">+</button>
-      </div>
-      <button class="mbtn" data-act="close">닫기</button>`,
-      {
-        minus: () => this.assignFarmer(crop, -1),
-        plus: () => this.assignFarmer(crop, 1),
-        close: () => {
-          this.ui.hideModal();
-          this.refreshPrepButtons();
-        },
-      },
-    );
+    this.refreshFortress();
   }
 
   private assignFarmer(crop: CropId, delta: number): void {
@@ -838,165 +854,90 @@ export class Game {
     this.farm.assign[crop] += delta;
     this.colony.idle -= delta;
     this.saveSession();
-    this.openCrop(crop);
+    this.refreshFortress();
   }
 
-  private openMeal(): void {
-    const f = this.farm;
-    const eaters = this.eaters;
-    const acts: Record<string, () => void> = { close: () => this.ui.hideModal() };
-    const rows = MEAL_IDS.map((id) => {
-      const m = MEALS[id];
-      const need = Math.round(eaters * m.mul * 10) / 10;
-      const months = need > 0 ? (f.totalStock / need).toFixed(1) : '-';
-      acts[id] = () => {
-        f.meal = id;
-        this.saveSession();
-        this.refreshPrepButtons();
-        this.openMeal();
-      };
-      const fx = `사기 ${m.morale >= 0 ? '+' : ''}${m.morale} · 💪 +${m.stamina} · 평판 ${m.rep >= 0 ? '+' : ''}${m.rep}`;
-      return `<button class="mbtn upg ${f.meal === id ? 'primary' : ''}" data-act="${id}"><span class="ic">${m.icon}</span>
-        <span><b>${m.name}</b> <small>${need}명분/달 · ${months}달치</small><br><small>${fx}</small></span></button>`;
-    }).join('');
-    this.ui.showModal(
-      `<h2>🍲 식사 <small>먹는 사람 ${eaters}명 (병사 ${this.colony.soldierEaters(this.world.turrets.length)} 포함)</small></h2>
-      ${rows}
-      <p class="muted">썩기 쉬운 것(감자→옥수수→밀→쌀)부터 먹되, 한 작물이 한 끼의 절반을 넘지 않게 섞어요.<br>
-      3종 이상 고루 먹으면 사기 +${FARM.diversity.morale}, 평판 +${FARM.diversity.rep}.<br>
-      식량이 모자라면 굶주림: 사기 ${FARM.shortage.morale}, 💪 ${FARM.shortage.stamina}, 평판 ${FARM.shortage.rep}, ${FARM.shortage.leave}명 이탈.</p>
-      <button class="mbtn" data-act="close">닫기</button>`,
-      acts,
-    );
-  }
-
-  private openStorage(): void {
-    const f = this.farm;
-    const rows = CROP_IDS.map((k) => {
-      const d = CROPS[k];
-      return `<div class="enemy-row"><span class="ic">${d.icon}</span><div><b>${d.name}</b> ${Math.round(f.stock[k])} <small>· 매달 ${Math.round(d.spoil * 100)}% 썩음 · 농부 ${f.assign[k]}명</small></div></div>`;
-    }).join('');
-    this.ui.showModal(
-      `<h2>📦 창고 <small>${calendarLabel(this.stage)}</small></h2>
-      ${rows}
-      <p>합계 <b>${Math.round(f.totalStock)}</b> · 이번 달 소비 약 ${f.need(this.eaters)} → <b>${this.foodMonths.toFixed(1)}달치</b></p>
-      <p class="muted">❄️ 11월 말 첫서리에 밭에 남은 작물은 얼어 죽고, 12~2월엔 농사를 못 지어요.<br>
-      봄 첫 수확(감자) 전까지 버틸 밀·쌀을 가을에 비축하세요. (보릿고개)</p>
-      <button class="mbtn" data-act="close">닫기</button>`,
-      { close: () => this.ui.hideModal() },
-    );
-  }
-
-  private openSoldiers(): void {
+  // ───────── 상세 시트 (카드의 i) ─────────
+  private openInfo(what: string): void {
     const c = this.colony;
-    const lvl = c.profLevel;
-    const xpLine = lvl >= COLONY.maxProfLevel ? '최고 수준' : `${c.profXp % COLONY.profXpPerLevel}/${COLONY.profXpPerLevel}`;
-    this.ui.showModal(
-      `<h2>🪖 병사 <small>포탑을 운용하는 사람들</small></h2>
-      <p>사기 <b>${Math.round(c.morale)}</b> → 연사 ×${c.moraleMul.toFixed(2)}<br>
-      숙련 <b>Lv${lvl}</b> (${xpLine}) → 연사 ×${c.profMul.toFixed(2)}<br>
-      포탑 연사 속도 <b>×${c.turretRateMul.toFixed(2)}</b></p>
-      <p class="muted">사기: 승리 +${COLONY.moraleWin} (성벽 80% 이상 지키면 +${COLONY.moraleCleanWin}), 포탑 파괴 ${COLONY.moraleTurretLost}, 인원 사망 ${COLONY.moraleDeath}, 북방의 혹독함 매달 ${COLONY.moraleDrift}<br>
-      숙련: 전투마다 +${COLONY.profXpBattle}, 🧙 주인공 탭의 "병사 훈련" +${COLONY.profXpTrain}</p>
-      <button class="mbtn" data-act="close">닫기</button>`,
-      { close: () => this.ui.hideModal() },
-    );
-  }
-
-  private tryPlace(x: number, y: number): void {
-    const kind = this.prep.placing;
-    if (kind === null) return;
-    if (x < 10 || x > WORLD_W - 10 || y < layout.buildMinY || y > layout.buildMaxY) {
-      this.ui.toast('노란 영역 안에 설치하세요');
-      return;
-    }
-    const id: PrepId = kind === BARRICADE ? 'barricade' : 'thorns';
-    const err = this.blockReason(id);
-    if (err) {
-      this.ui.toast(err);
-      this.prep.placing = null;
-      return;
-    }
-    const r = OBSTACLE_DEFS[kind].radius;
-    for (const o of this.world.obstacles) {
-      if (o.kind === kind && Math.hypot(o.x - x, o.y - y) < (o.radius + r) * 0.7) {
-        this.ui.toast('너무 가까워요');
-        return;
-      }
-    }
-    this.world.addObstacle(kind, x, y);
-    vibrate(HAPTIC.light);
-    this.pay(this.action(id));
-    this.refreshPrepButtons();
-    this.saveSession();
-  }
-
-  private openUpgrade(): void {
-    const opts = rollUpgrades(this.hero, this.wall);
-    const acts: Record<string, () => void> = {
-      cancel: () => this.ui.hideModal(),
-    };
-    let html = '<h2>⭐ 스킬 강화</h2><p class="muted">하나를 선택하세요 (반나절 · ★1)</p>';
-    opts.forEach((o, i) => {
-      html += `<button class="mbtn upg" data-act="u${i}"><span class="ic">${o.icon}</span><span><b>${o.title}</b><br><small>${o.desc}</small></span></button>`;
-      acts[`u${i}`] = () => {
-        this.hero.upgradePoints--;
-        this.pay(this.action('upgrade'));
-        o.apply();
-        this.ui.hideModal();
-        this.ui.toast(`${o.icon} ${o.title}!`);
-        vibrate(HAPTIC.levelUp);
-        this.refreshPrepButtons();
-        this.saveSession();
-      };
-    });
-    html += '<button class="mbtn" data-act="cancel">나중에</button>';
-    this.ui.showModal(html, acts);
-  }
-
-  private prepSub(id: PrepId): string | undefined {
-    const c = this.colony;
-    switch (id) {
-      case 'upgrade':
-        return `반나절 · ★${this.hero.upgradePoints}`;
+    const f = this.farm;
+    const pct = (v: number): string => `${Math.round(v * 100)}%`;
+    const close = '<button class="mbtn" data-act="close">닫기</button>';
+    let html: string;
+    switch (what) {
+      case 'wall':
+        html = `<h2>🏰 성벽</h2>
+          <p>무너지면 패배해요. 수리는 공병 노동력(🔨${PREP_ACTIONS.repair.labor})으로 성벽 +30%, 포탑·바리케이드는 완전히 고쳐요.</p>
+          <p class="muted">지상 적은 성벽에 닿으면 공격하고, 공중 적은 포탑이 없으면 주인공 쪽 성벽을 공격해요.</p>`;
+        break;
       case 'loot':
-        return this.prep.lootDone ? '회수 완료' : `🔨4 · ${c.lootGold}G`;
+        html = `<h2>💰 전리품 회수</h2>
+          <p>지난 전투에서 얻은 골드의 절반을 회수할 수 있어요. 한 달에 한 번, 🔨${PREP_ACTIONS.loot.labor}.</p>
+          <p class="hint">⚠ 완전히 죽지 않은 몬스터가 공병을 덮칠 수 있어요 (지금 ${pct(c.lootRiskChance)}). 기습당하면 절반만 챙기고, 공병이 죽거나 다쳐요. 공병 레벨이 오르면 위험이 줄어요.</p>`;
+        break;
       case 'engineer':
-      case 'scout':
-        return `${c.roles[id].count}명 · Lv${c.roles[id].level}`;
-      case 'residents':
-        return `${c.idle}명 대기 · 총 ${c.population}명`;
-      case 'soldiers':
-        return `사기 ${Math.round(c.morale)} · 숙련 Lv${c.profLevel}`;
-      case 'potato':
-      case 'wheat':
-      case 'corn':
-      case 'rice': {
-        const f = this.farm.fields[id];
-        const state = f ? `🌱${f.age}/${CROPS[id].grow}` : CROPS[id].plant.includes(monthOf(this.stage)) ? '파종기' : `${monthRange(CROPS[id].plant)}`;
-        return `농부 ${this.farm.assign[id]} · ${state}`;
+      case 'scout': {
+        const r = c.roles[what];
+        const d = ROLE_DEFS[what];
+        const stats =
+          what === 'engineer'
+            ? `이번 달 노동력 <b>🔨${this.prep.labor} / ${this.prep.laborMax}</b> (1명당 ${c.laborPerEngineer}인일)<br>전리품 회수 기습 위험 <b>${pct(c.lootRiskChance)}</b>`
+            : `정찰 중 사망 위험 <b>${pct(c.scoutDeathChance)}</b> (1명당)<br>정보 하나를 <b>${c.scoutRedundancy}명</b>이 나눠 들고 가요 (많을수록 정보가 덜 사라짐)<br><small>배치 변경은 다음 정찰(스테이지 클리어 직후)부터 반영</small>`;
+        const xp = r.level >= COLONY.maxRoleLevel ? '최고 레벨' : `경험 ${r.xp}/${c.xpToNext(r.level)}`;
+        html = `<h2>${d.icon} ${d.name} <small>${r.count}명 · Lv${r.level} · ${xp}</small></h2>
+          <p class="muted">${d.work}</p><p>${stats}</p>
+          <p class="muted">레벨은 일한 만큼 자동으로 올라요. 레벨이 오르면 위험이 줄고 효율이 올라요.</p>`;
+        break;
       }
-      case 'meal':
-        return `${MEALS[this.farm.meal].icon} ${MEALS[this.farm.meal].name}`;
-      case 'storage':
-        return `🍞 ${this.foodMonths.toFixed(1)}달치`;
-      default:
-        return undefined;
+      case 'residents': {
+        const next = c.arrivalsFor(c.reputation);
+        const nextText = next > 0 ? `매달 ${next}명 합류` : next === 0 ? '새로 오는 사람 없음' : `<b>매달 ${-next}명 이탈</b>`;
+        html = `<h2>👥 요새의 사람들 <small>${this.population}명</small></h2>
+          <p>📣 평판 <b>${Math.round(c.reputation)}</b> → ${nextText}<br>
+          <small>평판 ${COLONY.arrivals.filter((a) => a.n > 0).map((a) => `${a.rep}↑ ${a.n}명`).join(' · ')} · 20 미만이면 이탈</small></p>
+          <p class="muted">북방이라 아무도 오고 싶어하지 않아요. 잘 먹이고(식사·다양한 식단) 사기를 높이면 평판이 올라요.<br>
+          겨울을 넘기면(3월) 난민 ${COLONY.refugees}명이 찾아와요.<br>
+          일이 없는 사람(대기 주민, 밭이 비어 있는 농부)은 잡일로 1명당 매달 ${COLONY.idleIncome}G를 벌어요.</p>`;
+        break;
+      }
+      case 'soldiers': {
+        const lvl = c.profLevel;
+        const xp = lvl >= COLONY.maxProfLevel ? '최고 수준' : `${c.profXp % COLONY.profXpPerLevel}/${COLONY.profXpPerLevel}`;
+        html = `<h2>🪖 병사 <small>포탑을 운용하는 사람들</small></h2>
+          <p>사기 <b>${Math.round(c.morale)}</b> → 연사 ×${c.moraleMul.toFixed(2)}<br>
+          숙련 <b>Lv${lvl}</b> (${xp}) → 연사 ×${c.profMul.toFixed(2)}<br>
+          포탑 연사 속도 <b>×${c.turretRateMul.toFixed(2)}</b></p>
+          <p class="muted">사기: 승리 +${COLONY.moraleWin} (성벽 80% 이상 지키면 +${COLONY.moraleCleanWin}), 포탑 파괴 ${COLONY.moraleTurretLost}, 인원 사망 ${COLONY.moraleDeath}, 북방의 혹독함 매달 ${COLONY.moraleDrift}, 식사<br>
+          숙련: 전투마다 +${COLONY.profXpBattle}, 🧙 주인공 탭의 "병사 훈련" +${COLONY.profXpTrain}</p>`;
+        break;
+      }
+      case 'storage': {
+        const rows = CROP_IDS.map((k) => `${CROPS[k].icon} ${CROPS[k].name} ${Math.round(f.stock[k])} <small>(매달 ${pct(CROPS[k].spoil)} 썩음)</small>`).join('<br>');
+        const meals = MEAL_IDS.map((id) => {
+          const m = MEALS[id];
+          return `${m.icon} ${m.name}: ×${m.mul}, 사기 ${m.morale >= 0 ? '+' : ''}${m.morale}, 💪 +${m.stamina}, 평판 ${m.rep >= 0 ? '+' : ''}${m.rep}`;
+        }).join('<br>');
+        html = `<h2>📦 창고와 식사 <small>먹는 사람 ${this.eaters}명 (병사 ${c.soldierEaters(this.world.turrets.length)} 포함)</small></h2>
+          <p>${rows}</p><p>${meals}</p>
+          <p class="muted">썩기 쉬운 것(감자→옥수수→밀→쌀)부터 먹되, 한 작물이 한 끼의 절반을 넘지 않게 섞어요.
+          3종 이상 고루 먹으면 사기 +${FARM.diversity.morale}, 평판 +${FARM.diversity.rep}.
+          모자라면 굶주림: 사기 ${FARM.shortage.morale}, 💪 ${FARM.shortage.stamina}, 평판 ${FARM.shortage.rep}, ${FARM.shortage.leave}명 이탈.</p>
+          <p class="hint">❄️ 11월 말 첫서리 · 12~2월 농사 불가 · 봄 첫 수확 전 보릿고개에 대비해 가을에 밀·쌀을 비축하세요.</p>`;
+        break;
+      }
+      default: {
+        if (!(CROP_IDS as string[]).includes(what)) return;
+        const k = what as CropId;
+        const d = CROPS[k];
+        html = `<h2>${d.icon} ${d.name} <small>농사 Lv${f.level}</small></h2>
+          <p class="muted">${d.fact}</p>
+          <p>파종 <b>${monthRange(d.plant)}</b> · 자라는 기간 <b>${d.grow}달</b> · 농부 1명당 <b>${Math.round(d.yield * f.yieldMul)}</b><br>
+          창고 <b>${Math.round(f.stock[k])}</b> · 매달 <b>${pct(d.spoil)}</b> 썩음</p>
+          <p class="hint">⚠ ${d.disease}: ${d.risk}</p>
+          <p class="muted">파종기에 농부가 배정돼 있으면 전투가 시작될 때 자동으로 심어요. 다 자라면 그 달이 끝날 때 거둬요.</p>`;
+      }
     }
-  }
-
-  private refreshPrepButtons(): void {
-    for (const a of PREP_ACTIONS) {
-      const blocked = a.id !== 'start' && this.blockReason(a.id) !== null;
-      const placingId = this.prep.placing === BARRICADE ? 'barricade' : this.prep.placing === THORNS ? 'thorns' : '';
-      this.ui.setPrep(a.id, blocked, a.id === placingId, this.prepSub(a.id));
-    }
-    const pts = this.hero.upgradePoints;
-    this.ui.setTabBadge('hero', pts > 0 ? `★${pts}` : '');
-    // 파종기인데 아무도 안 심은 작물이 있으면 농장 탭에 🌱, 식량이 2달치 미만이면 ⚠
-    const month = monthOf(this.stage);
-    const sowable = CROP_IDS.some((k) => CROPS[k].plant.includes(month) && !this.farm.fields[k]);
-    this.ui.setTabBadge('farm', this.foodMonths < 2 ? '⚠' : sowable ? '🌱' : '');
+    this.ui.showSheet(html + close);
   }
 
   // ───────── 저장 ─────────

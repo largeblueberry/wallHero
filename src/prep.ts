@@ -4,30 +4,29 @@
 // - 주인공의 7일: 강화, 휴식, 숙면, 병사 훈련. 다 쓰면 전투 시작.
 // - 공병의 노동력(인일): 공병 수 × 7일 × 레벨 효율. 수리, 장애물·포탑 설치, 전리품 회수.
 //   주인공의 시간과 별개로 병렬로 일한다. 남은 노동력은 다음 달로 이월되지 않는다.
+//
+// 화면은 ui/fortress.ts(요새 화면)가 그린다. 여기는 비용과 규칙만.
 import { PREP_DAYS } from './config';
 import type { Hero } from './hero';
 
+/** 비용이 드는 준비 행동 */
 export type PrepId =
   | 'repair' | 'barricade' | 'thorns' | 'cannon' | 'ballista' | 'loot'
-  | 'upgrade' | 'rest' | 'sleep' | 'train'
-  | 'engineer' | 'scout' | 'residents' | 'soldiers'
-  | 'potato' | 'wheat' | 'corn' | 'rice' | 'meal' | 'storage'
-  | 'start';
+  | 'upgrade' | 'rest' | 'sleep' | 'train';
 
-/** 준비 화면의 탭. 단계가 진행되면 연구·영웅 탭이 추가된다 (D34). */
-export type PrepTab = 'defense' | 'people' | 'farm' | 'hero';
+/** 요새 화면의 탭 (D34: 단계 4에서 영웅 탭 추가 예정) */
+export type PrepTab = 'defense' | 'people' | 'farm' | 'science' | 'hero';
 
 export const PREP_TABS: { id: PrepTab; icon: string; name: string }[] = [
   { id: 'defense', icon: '🛡️', name: '방어' },
   { id: 'people', icon: '👥', name: '인원' },
   { id: 'farm', icon: '🌾', name: '농장' },
+  { id: 'science', icon: '🔬', name: '과학' },
   { id: 'hero', icon: '🧙', name: '주인공' },
 ];
 
 export interface PrepAction {
   id: PrepId;
-  /** null이면 탭과 상관없이 항상 보이는 버튼 (전투 시작) */
-  tab: PrepTab | null;
   icon: string;
   name: string;
   /** 주인공의 시간 */
@@ -36,36 +35,32 @@ export interface PrepAction {
   stamina: number;
   /** 공병 노동력 (인일) */
   labor: number;
-  sub: string;
 }
 
-export const PREP_ACTIONS: PrepAction[] = [
-  // 방어: 공병이 한다
-  { id: 'repair', tab: 'defense', icon: '🧱', name: '수리', days: 0, gold: 0, stamina: 0, labor: 6, sub: '🔨6' },
-  { id: 'barricade', tab: 'defense', icon: '🪵', name: '바리케이드', days: 0, gold: 15, stamina: 0, labor: 2, sub: '🔨2 · 15G' },
-  { id: 'thorns', tab: 'defense', icon: '🌵', name: '가시밭', days: 0, gold: 12, stamina: 0, labor: 1.5, sub: '🔨1.5 · 12G' },
-  { id: 'cannon', tab: 'defense', icon: '💣', name: '지상 포탑', days: 0, gold: 50, stamina: 0, labor: 5, sub: '🔨5 · 50G' },
-  { id: 'ballista', tab: 'defense', icon: '🎯', name: '대공 포탑', days: 0, gold: 50, stamina: 0, labor: 5, sub: '🔨5 · 50G' },
-  { id: 'loot', tab: 'defense', icon: '💰', name: '전리품 회수', days: 0, gold: 0, stamina: 0, labor: 4, sub: '🔨4' },
-  // 인원: 누르면 상세·배치 창
-  { id: 'engineer', tab: 'people', icon: '🔨', name: '공병', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  { id: 'scout', tab: 'people', icon: '🔭', name: '정찰병', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  { id: 'residents', tab: 'people', icon: '🏠', name: '주민', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  { id: 'soldiers', tab: 'people', icon: '🪖', name: '병사', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  // 농장: 누르면 상세·배치 창 (농부는 7일 동안 자동으로 일한다)
-  { id: 'potato', tab: 'farm', icon: '🥔', name: '감자', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  { id: 'wheat', tab: 'farm', icon: '🌾', name: '밀', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  { id: 'corn', tab: 'farm', icon: '🌽', name: '옥수수', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  { id: 'rice', tab: 'farm', icon: '🍚', name: '쌀', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  { id: 'meal', tab: 'farm', icon: '🍲', name: '식사', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  { id: 'storage', tab: 'farm', icon: '📦', name: '창고', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-  // 주인공: 주인공의 7일을 쓴다
-  { id: 'upgrade', tab: 'hero', icon: '⭐', name: '스킬 강화', days: 0.5, gold: 0, stamina: 0, labor: 0, sub: '반나절 · ★0' },
-  { id: 'rest', tab: 'hero', icon: '☕', name: '휴식', days: 0.5, gold: 0, stamina: 0, labor: 0, sub: '반나절 · 💪+35 🧠+12' },
-  { id: 'sleep', tab: 'hero', icon: '🛌', name: '숙면', days: 1, gold: 0, stamina: 0, labor: 0, sub: '1일 · 💪+70 🧠+40' },
-  { id: 'train', tab: 'hero', icon: '🪖', name: '병사 훈련', days: 1, gold: 0, stamina: 15, labor: 0, sub: '1일 · 💪15' },
-  { id: 'start', tab: null, icon: '⚔️', name: '전투', days: 0, gold: 0, stamina: 0, labor: 0, sub: '' },
-];
+export const PREP_ACTIONS: Record<PrepId, PrepAction> = {
+  // 공병이 한다
+  repair: { id: 'repair', icon: '🧱', name: '수리', days: 0, gold: 0, stamina: 0, labor: 6 },
+  barricade: { id: 'barricade', icon: '🪵', name: '바리케이드', days: 0, gold: 15, stamina: 0, labor: 2 },
+  thorns: { id: 'thorns', icon: '🌵', name: '가시밭', days: 0, gold: 12, stamina: 0, labor: 1.5 },
+  cannon: { id: 'cannon', icon: '💣', name: '지상 포탑', days: 0, gold: 50, stamina: 0, labor: 5 },
+  ballista: { id: 'ballista', icon: '🎯', name: '대공 포탑', days: 0, gold: 50, stamina: 0, labor: 5 },
+  loot: { id: 'loot', icon: '💰', name: '전리품 회수', days: 0, gold: 0, stamina: 0, labor: 4 },
+  // 주인공의 7일을 쓴다
+  upgrade: { id: 'upgrade', icon: '⭐', name: '스킬 강화', days: 0.5, gold: 0, stamina: 0, labor: 0 },
+  rest: { id: 'rest', icon: '☕', name: '휴식', days: 0.5, gold: 0, stamina: 0, labor: 0 },
+  sleep: { id: 'sleep', icon: '🛌', name: '숙면', days: 1, gold: 0, stamina: 0, labor: 0 },
+  train: { id: 'train', icon: '🪖', name: '병사 훈련', days: 1, gold: 0, stamina: 15, labor: 0 },
+};
+
+/** 비용을 짧은 글로: "🔨5 · 50G", "반나절 · 💪15" */
+export function costText(a: PrepAction): string {
+  const parts: string[] = [];
+  if (a.days) parts.push(a.days === 0.5 ? '반나절' : `${a.days}일`);
+  if (a.labor) parts.push(`🔨${a.labor}`);
+  if (a.gold) parts.push(`${a.gold}G`);
+  if (a.stamina) parts.push(`💪${a.stamina}`);
+  return parts.join(' · ');
+}
 
 /** 준비 단계에서 하루가 지날 때 회복되는 마나 */
 const MANA_PER_DAY = 40;
@@ -82,7 +77,7 @@ export class PrepPhase {
   labor = 0;
   laborMax = 0;
   lootDone = false;
-  /** 설치 대기 중인 장애물 종류 (null이면 설치 모드 아님) */
+  /** 전장에서 설치 중인 장애물 종류 (null이면 요새 화면) */
   placing: number | null = null;
 
   start(labor: number): void {
@@ -111,11 +106,16 @@ export class PrepPhase {
     this.labor = Math.max(0, Math.round((this.labor + delta) * 10) / 10);
   }
 
-  label(): string {
+  /** "5일 12시간" */
+  timeLeftText(): string {
     const hours = Math.max(0, Math.round(this.daysLeft * 24));
     const d = Math.floor(hours / 24);
     const h = hours % 24;
-    return h ? `적 도착까지 ${d}일 ${h}시간` : `적 도착까지 ${d}일`;
+    return h ? `${d}일 ${h}시간` : `${d}일`;
+  }
+
+  label(): string {
+    return `적 도착까지 ${this.timeLeftText()}`;
   }
 
   toData(): PrepState {

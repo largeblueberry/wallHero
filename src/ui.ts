@@ -1,29 +1,22 @@
-// DOM UI: 하단 스킬/준비 버튼, 모달(브리핑·강화·결과), 토스트.
-// 버튼은 터치하기 쉬운 HTML로 만들고, 게임 화면 자체는 Canvas가 그린다.
+// DOM UI 공통: 전투 스킬 버튼, 장애물 배치 바, 모달·상세 시트, 토스트.
+// 준비 단계의 요새 화면은 ui/fortress.ts가 따로 그린다.
 import { SKILL_DEFS, skillCooldown } from './defs';
 import type { Hero } from './hero';
-import { PREP_ACTIONS, PREP_TABS } from './prep';
-import type { PrepTab } from './prep';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
 export interface UIHandlers {
   onSkill: (i: number) => void;
-  onPrep: (id: string) => void;
+  /** 장애물 배치 바: 'barricade' | 'thorns' | 'done' */
+  onPlace: (what: string) => void;
   onPause: () => void;
-}
-
-interface PrepButton {
-  el: HTMLElement;
-  sub: HTMLElement;
-  key: string;
 }
 
 export class UI {
   readonly bottom = $('bottom');
   modalOpen = false;
   private readonly skillBar = $('skillbar');
-  private readonly prepBar = $('prepbar');
+  private readonly placeBar = $('placebar');
   private readonly pauseBtn = $('pause');
   private readonly modal = $('modal');
   private readonly card = $('modal-card');
@@ -33,10 +26,9 @@ export class UI {
   private readonly cdEls: HTMLElement[] = [];
   private readonly lastCd: number[] = [];
   private readonly lastCls: string[] = [];
-  private readonly prepBtns = new Map<string, PrepButton>();
-  private readonly tabBtns = new Map<PrepTab, { el: HTMLElement; badge: HTMLElement }>();
-  private prepTab: PrepTab = 'defense';
+  private readonly placeBtns = new Map<string, HTMLElement>();
   private actions: Record<string, () => void> = {};
+  private sheetMode = false;
   private toastTimer = 0;
 
   constructor(h: UIHandlers) {
@@ -57,39 +49,22 @@ export class UI {
       this.lastCls.push('');
     });
 
-    // 준비 화면 = 탭 줄 (탭들 + 전투 시작) + 현재 탭의 행동 버튼
-    const tabRow = document.createElement('div');
-    tabRow.className = 'tabs';
-    const grid = document.createElement('div');
-    grid.className = 'grid';
-    this.prepBar.append(tabRow, grid);
-    for (const t of PREP_TABS) {
+    for (const [id, label] of [['barricade', '🪵 바리케이드'], ['thorns', '🌵 가시밭'], ['done', '✅ 완료']]) {
       const b = document.createElement('button');
-      b.className = 'tab';
-      b.innerHTML = `${t.icon} ${t.name}<span class="badge"></span>`;
-      b.addEventListener('click', () => this.setPrepTab(t.id));
-      tabRow.appendChild(b);
-      this.tabBtns.set(t.id, { el: b, badge: b.querySelector('.badge') as HTMLElement });
+      b.className = 'btn place' + (id === 'done' ? ' primary' : '');
+      b.innerHTML = `<span class="nm">${label}</span><span class="sub"></span>`;
+      b.addEventListener('click', () => h.onPlace(id));
+      this.placeBar.appendChild(b);
+      this.placeBtns.set(id, b);
     }
-    for (const a of PREP_ACTIONS) {
-      const b = document.createElement('button');
-      if (a.tab === null) {
-        b.className = 'tab start';
-        b.textContent = `${a.icon} ${a.name}`;
-        tabRow.appendChild(b);
-      } else {
-        b.className = 'btn';
-        b.dataset.tab = a.tab;
-        b.innerHTML = `<span class="ic">${a.icon}</span><span class="nm">${a.name}</span><span class="sub">${a.sub}</span>`;
-        grid.appendChild(b);
-      }
-      b.addEventListener('click', () => h.onPrep(a.id));
-      this.prepBtns.set(a.id, { el: b, sub: (b.querySelector('.sub') as HTMLElement) ?? b, key: '' });
-    }
-    this.setPrepTab('defense');
 
     this.pauseBtn.addEventListener('click', () => h.onPause());
     this.modal.addEventListener('click', (e) => {
+      // 상세 시트는 바깥(어두운 곳)을 누르면 닫힌다
+      if (this.sheetMode && e.target === this.modal) {
+        this.hideModal();
+        return;
+      }
       const t = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
       if (!t) return;
       const fn = this.actions[t.dataset.act ?? ''];
@@ -97,10 +72,20 @@ export class UI {
     });
   }
 
-  showBar(which: 'skills' | 'prep' | 'none'): void {
+  showBar(which: 'skills' | 'place' | 'none'): void {
     this.skillBar.classList.toggle('hidden', which !== 'skills');
-    this.prepBar.classList.toggle('hidden', which !== 'prep');
-    this.pauseBtn.classList.toggle('hidden', which === 'none');
+    this.placeBar.classList.toggle('hidden', which !== 'place');
+    this.pauseBtn.classList.toggle('hidden', which !== 'skills');
+  }
+
+  /** 배치 바: 선택된 장애물 강조, 남은 개수 표시 */
+  updatePlaceBar(placing: number | null, subs: Record<string, string>): void {
+    for (const [id, b] of this.placeBtns) {
+      b.classList.toggle('active', (id === 'barricade' && placing === 0) || (id === 'thorns' && placing === 1));
+      const s = b.querySelector('.sub') as HTMLElement;
+      const text = subs[id] ?? '';
+      if (s.textContent !== text) s.textContent = text;
+    }
   }
 
   refreshSkillLabels(hero: Hero): void {
@@ -131,39 +116,21 @@ export class UI {
     }
   }
 
-  setPrepTab(tab: PrepTab): void {
-    this.prepTab = tab;
-    for (const [id, t] of this.tabBtns) t.el.classList.toggle('on', id === tab);
-    for (const p of this.prepBtns.values()) {
-      const t = p.el.dataset.tab;
-      if (t) p.el.classList.toggle('hidden', t !== tab);
-    }
-  }
-
-  get currentPrepTab(): PrepTab {
-    return this.prepTab;
-  }
-
-  /** 탭 이름 옆 작은 표시 (예: 주인공 탭에 ★2) */
-  setTabBadge(tab: PrepTab, text: string): void {
-    const t = this.tabBtns.get(tab);
-    if (t && t.badge.textContent !== text) t.badge.textContent = text;
-  }
-
-  setPrep(id: string, disabled: boolean, active: boolean, sub?: string): void {
-    const p = this.prepBtns.get(id);
-    if (!p) return;
-    const key = `${disabled}|${active}|${sub ?? ''}`;
-    if (p.key === key) return;
-    p.key = key;
-    p.el.classList.toggle('disabled', disabled);
-    p.el.classList.toggle('active', active);
-    if (sub !== undefined) p.sub.textContent = sub;
-  }
-
+  /** 가운데 모달 (확인이 필요한 것: 결과, 이벤트, 선택) */
   showModal(html: string, actions: Record<string, () => void>): void {
+    this.open(html, actions, false);
+  }
+
+  /** 아래에서 올라오는 상세 시트 (정보 보기). 바깥을 누르면 닫힌다. */
+  showSheet(html: string, actions: Record<string, () => void> = {}): void {
+    this.open(`<div class="grab"></div>${html}`, { close: () => this.hideModal(), ...actions }, true);
+  }
+
+  private open(html: string, actions: Record<string, () => void>, sheet: boolean): void {
     this.card.innerHTML = html;
     this.actions = actions;
+    this.sheetMode = sheet;
+    this.modal.classList.toggle('sheet', sheet);
     this.modal.classList.remove('hidden');
     this.modalOpen = true;
   }

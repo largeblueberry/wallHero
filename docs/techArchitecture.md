@@ -56,11 +56,12 @@ wallHero의 **코드 구조, 최적화, 빌드·배포**를 정리한 문서입�
 | 파일 | 줄 수(약) | 책임 | 의존 |
 |---|---|---|---|
 | `main.ts` | 16 | 시작점, 서비스 워커 등록, 개발 서버에서 `window.__game` 노출 | game |
-| `game.ts` | 1056 | 상태 머신, 메인 루프, 준비 행동, 인원·농장 화면, 달 마무리 조립, 저장·이어하기, 설정, 이벤트→진동 | 거의 전부 |
+| `game.ts` | 997 | 상태 머신, 메인 루프, 준비 행동·비용 검사, 배치 모드, 상세 시트 내용, 달 마무리 조립, 저장·이어하기, 설정, 이벤트→진동 | 거의 전부 |
 | `world.ts` | 1025 | 전투: 생성·이동·공격·스킬·포탑·투사체·보상·헛것·콤보, 전투 스냅샷 | config, defs, entities, grid, pool, hero(타입) |
 | `colony.ts` | 372 | 인원(주민·공병·정찰병), 역할 레벨, 전리품·정찰 확률, 숨은 병사의 사기·숙련, 평판·합류·난민, 한 달 마무리 | config, defs |
 | `farm.ts` | 370 | 작물 4종, 파종·수확·썩음·첫서리, 식사·식단, 작물 질병 4종 | calendar |
-| `prep.ts` | 132 | 주인공 7일 + 공병 노동력 예산, 행동 목록, 준비 화면 탭 정의 | config |
+| `prep.ts` | 132 | 주인공 7일 + 공병 노동력 예산, 행동 비용표, 요새 화면 탭 정의 | config |
+| `ui/fortress.ts` | 294 | 🏰 요새 화면 (준비 단계 전체 화면): 상단·할 일·정찰·탭 5개·하단 | calendar, colony, config, defs, farm, prep, game(타입) |
 | `calendar.ts` | 42 | 스테이지 → 실제 달(스테이지 1 = 3월)·계절·연차 | - |
 | `hero.ts` | 174 | 주인공 수치·성장·직렬화, 성벽, 강화 선택지 | defs |
 | `entities.ts` | 141 | Enemy, Projectile, FloatText… 필드만 있는 데이터 클래스 | - |
@@ -69,13 +70,13 @@ wallHero의 **코드 구조, 최적화, 빌드·배포**를 정리한 문서입�
 | `pool.ts` | 57 | 오브젝트 풀 | - |
 | `grid.ts` | 106 | 공간 분할 그리드 | entities(타입) |
 | `render.ts` | 752 | Canvas 그리기 (피격 반짝임, 데미지 숫자, 콤보, 범위 미리보기, 정찰 `???` 포함) | calendar, config, defs, entities, settings, game(타입) |
-| `ui.ts` | 183 | 하단 버튼(준비 탭 포함), 모달, 토스트 | defs, prep |
+| `ui.ts` | 150 | 전투 스킬 버튼, 장애물 배치 바, 모달·상세 시트, 토스트 | defs |
 | `input.ts` | 119 | 터치·마우스·키보드 | config |
 | `save.ts` | 122 | 체크포인트·세션 저장, 버전 마이그레이션 (localStorage) | colony, farm, hero·prep·world(타입) |
 | `settings.ts` | 41 | 사용자 설정 저장 | - |
 | `device.ts` | 62 | 진동 패턴, 화면 꺼짐 방지 (Wake Lock) | settings |
 | `scripts/sim.ts` | 278 | 밸런스 시뮬레이션·저장 검사·정찰 확률표·농사 2년 (Node) | colony, farm, config, defs, hero, world |
-| **합계** | **약 5,300** | | |
+| **합계** | **약 5,500** | | |
 
 ## 4. 상태 머신 (`game.ts`)
 
@@ -94,6 +95,23 @@ wallHero의 **코드 구조, 최적화, 빌드·배포**를 정리한 문서입�
 - 앱이 백그라운드로 가면(`visibilitychange`) **세션을 저장하고** 자동으로 일시정지합니다.
 - title의 "이어하기"는 세션이 있으면 `resumeSession()` → prep 또는 battle로 바로 들어가서 일시정지 화면을 띄웁니다. 세션이 없으면 체크포인트 → briefing.
 - prep/battle에 들어갈 때 화면 꺼짐 방지를 켜고, title/result에서 끕니다.
+
+### 화면 구성 (단계 2.5부터)
+
+| 상태 | 보이는 것 | 그리는 쪽 |
+|---|---|---|
+| title / briefing / result | 전장(Canvas) 위의 가운데 모달 | `ui.ts` |
+| prep | **🏰 요새 화면**(전체 화면 DOM). 전장 그리기는 멈춤 | `ui/fortress.ts` |
+| prep + 배치 중 (`prep.placing !== null`) | 전장 + 하단 배치 바(바리케이드·가시밭·완료) | `render.ts` + `ui.ts` |
+| battle | 전장 + 하단 스킬 버튼 | `render.ts` + `ui.ts` |
+
+**요새 화면의 그리기 방식** (`ui/fortress.ts`)
+- **상태를 받아 HTML 문자열을 만들고 통째로 다시 그립니다** (`render(game)`). 준비 단계는 시간이 행동할 때만 흐르므로 매 프레임 그릴 필요가 없어요. 행동·배치·탭 전환 직후에만 `game.refreshFortress()`가 부릅니다. 스크롤 위치는 유지돼요.
+- 버튼에는 `data-act` / `data-arg`만 붙이고, 클릭은 루트 하나에서 받아(이벤트 위임) `game.fortressAct(act, arg)`로 넘깁니다. 뷰는 규칙을 모르고, 규칙은 `game.ts`(행동·비용 검사 `actionBlock()`)에 있어요.
+  - 안드로이드 비유: View는 상태를 그리기만 하고 클릭은 ViewModel로 넘기는 단방향 구조예요. Compose의 "상태 → UI" 재구성과 같은 발상을 문자열로 한 것이에요.
+- 스타일은 모두 `#fortress` 아래로 묶어서(index.html) 전투 UI·모달의 클래스와 섞이지 않게 했어요.
+- 상세 정보는 **아래에서 올라오는 시트**(`ui.showSheet`)로 보여줘요. 모달과 같은 요소를 쓰되 바깥을 누르면 닫혀요. 결과·이벤트·선택처럼 꼭 확인해야 하는 건 가운데 모달(`ui.showModal`)이에요.
+- 디자인 원본은 `mockups/fortress.html`(눌러볼 수 있는 시안)이에요.
 
 ## 5. 메인 루프
 
@@ -156,6 +174,7 @@ frame(now)
 | 정적인 배경을 매 프레임 다시 그림 | 보이지 않는 Canvas에 한 번 그려두고 `drawImage`로 복사 | `render.ts` |
 | 고해상도 폰(DPR 3~4) 픽셀 폭발 | DPR 최대 2로 제한 | `render.ts` |
 | 매 프레임 DOM 수정 → 레이아웃 계산 | 쿨타임·클래스가 **바뀔 때만** DOM 수정 | `ui.ts` |
+| 준비 단계에서 빈 전장을 60fps로 계속 그림 | 요새 화면이 떠 있으면 전장 그리기 생략, 요새 화면은 행동했을 때만 다시 그림 | `game.ts`, `ui/fortress.ts` |
 | 재사용된 적을 유도탄이 계속 쫓음 | 적마다 `gen` 번호 → 번호가 다르면 다른 적 | `world.ts` |
 | 번개창이 같은 적을 여러 번 맞힘 | 시전마다 `castId`, 적은 `lastHit`로 중복 방지 | `world.ts` |
 | 장애물 충돌을 모든 적이 검사 | 가장 위 장애물보다 위에 있는 적은 검사 생략 | `world.ts` |

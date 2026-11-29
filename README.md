@@ -4,7 +4,7 @@
 TypeScript + Canvas 2D, 런타임 라이브러리 없이 만들었고, PWA로 폰에 설치해서 오프라인으로 플레이합니다.
 
 <p>
-  <img src="docs/screenshots/03-prep-placing.png" width="30%" alt="준비 단계">
+  <img src="docs/screenshots/23-fortress-farm.png" width="30%" alt="요새 화면 (준비 단계)">
   <img src="docs/screenshots/04-battle.png" width="30%" alt="전투">
   <img src="docs/screenshots/06-dragon-hallucination.png" width="30%" alt="드래곤과 헛것">
 </p>
