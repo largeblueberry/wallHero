@@ -24,7 +24,18 @@ export class Enemy implements Poolable {
   slowMul = 1;
   lastHit = -1;
   retarget = 0;
+  flash = 0; // 피격 반짝임 남은 시간
   targetTurret: Turret | null = null;
+}
+
+/** 떠오르는 데미지 숫자 */
+export class FloatText implements Poolable {
+  active = false;
+  x = 0;
+  y = 0;
+  value = 0;
+  life = 0;
+  maxLife = 1;
 }
 
 export class Projectile implements Poolable {

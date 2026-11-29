@@ -1,13 +1,17 @@
 // Canvas 2D 렌더링. 수천 마리를 그리기 위해 같은 종류의 적을 하나의 path로 묶어 한 번에 fill 한다.
 import { AIR, PREP_DAYS, WORLD_W, layout } from './config';
-import { BARRICADE, DRAGON, ENEMY_DEFS, OBSTACLE_DEFS, SKILL_DEFS, TURRET_DEFS } from './defs';
+import { BARRICADE, DRAGON, ENEMY_DEFS, OBSTACLE_DEFS, SKILL_DEFS, TURRET_DEFS, skillRadius, skillRange } from './defs';
 import { P_ARROW, P_BOLT, P_CANNON, P_FIREBALL } from './entities';
 import type { Game } from './game';
+import { settings } from './settings';
 
 const TAU = Math.PI * 2;
 const DASH = [4, 6];
+const DOT = [2, 5];
 const NO_DASH: number[] = [];
+const SK_FIREBALL = 1;
 const SK_FLAME = 2;
+const SK_POISON = 5;
 
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -76,6 +80,7 @@ export class Renderer {
     this.drawGems(g);
     this.drawAirShadows(g);
     this.drawEnemies(g, true);
+    this.drawHitFlash(g);
     this.drawDragons(g);
     this.drawProjectiles(g);
     this.drawFlameGlow(g);
@@ -84,7 +89,10 @@ export class Renderer {
     this.drawWall(g);
     this.drawTurrets(g);
     this.drawHero(g);
-    if (g.state === 'battle') this.drawCrosshair(g);
+    if (g.state === 'battle') {
+      this.drawFloats(g);
+      this.drawCrosshair(g);
+    }
 
     ctx.setTransform(k, 0, 0, k, 0, 0);
     const hal = g.hero.hallucination;
@@ -147,6 +155,46 @@ export class Renderer {
     }
   }
 
+  /** 방금 맞은 적을 흰색으로 덮어 그린다 (맞은 적만 모아서 한 번에) */
+  private drawHitFlash(g: Game): void {
+    const ctx = this.ctx;
+    const w = g.world;
+    ctx.beginPath();
+    let any = false;
+    for (let i = 0; i < w.enemies.count; i++) {
+      const e = w.enemies.items[i];
+      if (!e.active || e.flash <= 0 || e.kind === DRAGON) continue;
+      this.unitPath(e.x, e.y, e.radius, e.layer === AIR);
+      any = true;
+    }
+    if (any) {
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.fill();
+    }
+  }
+
+  private drawFloats(g: Game): void {
+    const ctx = this.ctx;
+    const w = g.world;
+    if (w.floats.count === 0) return;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+    for (let i = 0; i < w.floats.count; i++) {
+      const f = w.floats.items[i];
+      if (!f.active) continue;
+      ctx.globalAlpha = Math.min(1, f.life / 0.25);
+      const text = String(f.value);
+      ctx.strokeText(text, f.x, f.y);
+      ctx.fillStyle = f.value >= 100 ? '#ffd34d' : '#ffffff';
+      ctx.fillText(text, f.x, f.y);
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'left';
+  }
+
   private drawAirShadows(g: Game): void {
     const ctx = this.ctx;
     const w = g.world;
@@ -188,7 +236,7 @@ export class Renderer {
       ctx.lineTo(e.x + r * 0.5, e.y + r * 0.5);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = def.color;
+      ctx.fillStyle = e.flash > 0 ? '#ffd0c8' : def.color;
       ctx.beginPath();
       ctx.ellipse(e.x, e.y, r * 0.55, r, 0, 0, TAU);
       ctx.fill();
@@ -477,10 +525,43 @@ export class Renderer {
     ctx.fill();
   }
 
+  /** 지금 쓸 수 있는 범위형 스킬의 범위를 조준경 위에 미리 보여준다 */
+  private drawRangePreview(g: Game): void {
+    const ctx = this.ctx;
+    const h = g.hero;
+    const ready = (i: number): boolean => {
+      const s = h.skills[i];
+      return s.unlocked && s.cd <= 0 && h.mana >= SKILL_DEFS[i].mana;
+    };
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash(DOT);
+    if (ready(SK_FLAME) && g.world.flameTime <= 0) {
+      const d = SKILL_DEFS[SK_FLAME];
+      const hx = layout.heroX;
+      const hy = layout.heroY - 6;
+      const a = Math.atan2(g.aimY - hy, g.aimX - hx);
+      ctx.strokeStyle = 'rgba(255,179,71,0.35)';
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.arc(hx, hy, skillRange(d, h.skills[SK_FLAME].level), a - d.angle, a + d.angle);
+      ctx.closePath();
+      ctx.stroke();
+    }
+    for (const i of [SK_FIREBALL, SK_POISON]) {
+      if (!ready(i)) continue;
+      ctx.strokeStyle = i === SK_FIREBALL ? 'rgba(255,138,61,0.55)' : 'rgba(155,89,255,0.55)';
+      ctx.beginPath();
+      ctx.arc(g.aimX, g.aimY, skillRadius(SKILL_DEFS[i], h.skills[i].level), 0, TAU);
+      ctx.stroke();
+    }
+    ctx.setLineDash(NO_DASH);
+  }
+
   private drawCrosshair(g: Game): void {
     const ctx = this.ctx;
     const x = g.aimX;
     const y = g.aimY;
+    if (settings.rangePreview) this.drawRangePreview(g);
     ctx.strokeStyle = 'rgba(255,255,255,0.22)';
     ctx.lineWidth = 1;
     ctx.setLineDash(DASH);
@@ -577,6 +658,20 @@ export class Renderer {
       ctx.fillRect(64, top + 6, WORLD_W - 72, 8);
       ctx.fillStyle = '#d9433b';
       ctx.fillRect(64, top + 6, (WORLD_W - 72) * (b.hp / b.maxHp), 8);
+    }
+
+    if (battle && w.combo >= 5) {
+      const size = 13 + Math.min(9, w.combo / 25);
+      ctx.textAlign = 'right';
+      ctx.font = `bold ${size.toFixed(0)}px sans-serif`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      const text = `${w.combo} COMBO`;
+      const cy = top + (w.boss ? 28 : 14);
+      ctx.strokeText(text, WORLD_W - 8, cy);
+      ctx.fillStyle = w.combo >= 50 ? '#ff9f43' : '#ffd34d';
+      ctx.fillText(text, WORLD_W - 8, cy);
+      ctx.textAlign = 'left';
     }
 
     if (g.state === 'prep') {

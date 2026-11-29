@@ -7,7 +7,7 @@ import {
 } from './defs';
 import type { WaveDef } from './defs';
 import {
-  Enemy, Flash, Gem, Obstacle, P_ARROW, P_BOLT, P_CANNON, P_FIREBALL, P_MISSILE,
+  Enemy, FloatText, Flash, Gem, Obstacle, P_ARROW, P_BOLT, P_CANNON, P_FIREBALL, P_MISSILE,
   Particle, Phantom, Projectile, Turret, Zone,
 } from './entities';
 import { SpatialGrid } from './grid';
@@ -16,8 +16,34 @@ import { Pool } from './pool';
 
 const FLAME_COLORS = ['#ffe066', '#ffa94d', '#ff6b3d'];
 const SK_FLAME = 2;
+const COMBO_WINDOW = 1.5; // 이 시간 안에 다음 처치가 나오면 콤보 유지
+const ENEMY_STRIDE = 5; // 스냅샷: kind, x, y, hp, speed
+const ZONE_STRIDE = 7; // 스냅샷: x, y, radius, dps, slow, life, maxLife
 
 export type BattleResult = 'win' | 'lose' | null;
+
+/** 화면 밖(진동·토스트)에서 반응할 만한 전투 사건. World는 DOM을 모르므로 이벤트로만 알린다. */
+export type WorldEvent = 'levelUp' | 'wallHit' | 'turretLost' | 'barricadeLost' | 'bossSpawn' | 'bossKill';
+
+/** 전투 도중 저장용 스냅샷. 투사체·파티클 같은 순간적인 것은 버리고 핵심 상태만 담는다. */
+export interface BattleSnapshot {
+  time: number;
+  waveSpawned: number[];
+  waveAcc: number[];
+  remaining: number[];
+  kills: number;
+  goldEarned: number;
+  levelsGained: number;
+  bestCombo: number;
+  flameTime: number;
+  flameLevel: number;
+  pendingXp: number;
+  cds: number[];
+  enemies: number[];
+  zones: number[];
+}
+
+const r1 = (v: number): number => Math.round(v * 10) / 10;
 
 export class World {
   readonly enemies = new Pool<Enemy>(() => new Enemy(), 600, MAX_ENEMIES);
@@ -27,6 +53,7 @@ export class World {
   readonly phantoms = new Pool<Phantom>(() => new Phantom(), 20, 60);
   readonly zones = new Pool<Zone>(() => new Zone(), 4, 24);
   readonly flashes = new Pool<Flash>(() => new Flash(), 16, 80);
+  readonly floats = new Pool<FloatText>(() => new FloatText(), 30, 60);
   readonly grid = new SpatialGrid(MAX_ENEMIES);
   turrets: Turret[] = [];
   obstacles: Obstacle[] = [];
@@ -44,7 +71,12 @@ export class World {
   aimY = 300;
   shake = 0;
   boss: Enemy | null = null;
-  onLevelUp: () => void = () => {};
+  combo = 0;
+  bestCombo = 0;
+  onEvent: (e: WorldEvent) => void = () => {};
+
+  private comboTimer = 0;
+  private wallBucket = 10; // 성벽 내구도 10% 단위. 칸이 줄 때마다 wallHit 이벤트
 
   private waves: WaveDef[] = [];
   private waveSpawned: number[] = [];
@@ -76,8 +108,14 @@ export class World {
     this.goldEarned = 0;
     this.levelsGained = 0;
     this.phantomAcc = 0;
+    this.bestCombo = 0;
+    this.wallBucket = this.wallTenths();
     for (const s of this.hero.skills) s.cd = 0;
     this.relayout();
+  }
+
+  private wallTenths(): number {
+    return Math.ceil((this.wall.hp / this.wall.maxHp) * 10);
   }
 
   clearTransient(): void {
@@ -88,10 +126,13 @@ export class World {
     this.phantoms.clear();
     this.zones.clear();
     this.flashes.clear();
+    this.floats.clear();
     this.grid.build(this.enemies.items, 0);
     this.flameTime = 0;
     this.boss = null;
     this.shake = 0;
+    this.combo = 0;
+    this.comboTimer = 0;
   }
 
   totalRemaining(): number {
@@ -107,6 +148,11 @@ export class World {
     this.updateSpawns(dt);
     this.updateHero(dt);
     this.updateEnemies(dt);
+    const tenths = this.wallTenths();
+    if (tenths < this.wallBucket) {
+      this.wallBucket = tenths;
+      this.onEvent('wallHit');
+    }
     // 적 목록 정리 후 그리드를 만든다. 다음 프레임 이동 전까지 인덱스가 그대로 유지된다.
     this.enemies.compact();
     this.grid.build(this.enemies.items, this.enemies.count);
@@ -118,6 +164,12 @@ export class World {
     this.updateParticles(dt);
     this.updatePhantoms(dt);
     this.updateFlashes(dt);
+    this.updateFloats(dt);
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 0;
+    }
+    this.floats.compact();
     this.projectiles.compact();
     this.particles.compact();
     this.gems.compact();
@@ -157,24 +209,32 @@ export class World {
       return;
     }
     const d = ENEMY_DEFS[kind];
+    this.initEnemy(e, kind);
+    e.speed = d.speed * (0.85 + Math.random() * 0.3);
+    e.x = d.radius + Math.random() * (WORLD_W - 2 * d.radius);
+    e.y = -d.radius - Math.random() * 30;
+    if (kind === DRAGON) {
+      e.x = WORLD_W / 2 + (Math.random() - 0.5) * 120;
+      this.boss = e;
+      this.onEvent('bossSpawn');
+    }
+  }
+
+  private initEnemy(e: Enemy, kind: number): void {
+    const d = ENEMY_DEFS[kind];
     e.kind = kind;
     e.layer = d.layer;
     e.hp = e.maxHp = d.hp;
-    e.speed = d.speed * (0.85 + Math.random() * 0.3);
+    e.speed = d.speed;
     e.radius = d.radius;
     e.dps = d.dps;
-    e.x = d.radius + Math.random() * (WORLD_W - 2 * d.radius);
-    e.y = -d.radius - Math.random() * 30;
     e.phase = Math.random() * Math.PI * 2;
     e.slowMul = 1;
     e.lastHit = -1;
     e.retarget = 0;
+    e.flash = 0;
     e.targetTurret = null;
     e.gen = ++this.genCounter;
-    if (kind === DRAGON) {
-      e.x = WORLD_W / 2 + (Math.random() - 0.5) * 120;
-      this.boss = e;
-    }
   }
 
   private updateHero(dt: number): void {
@@ -196,6 +256,7 @@ export class World {
     for (let i = 0; i < n; i++) {
       const e = items[i];
       if (!e.active) continue;
+      if (e.flash > 0) e.flash -= dt;
       if (e.layer === GROUND) {
         // 지상: 성벽으로 직진. 바리케이드에 막히면 부수고, 가시밭에서는 느려진다.
         let slow = e.slowMul;
@@ -227,6 +288,7 @@ export class World {
             blocked.alive = false;
             this.structuresDirty = true;
             this.burst(blocked.x, blocked.y, '#8b6a43', 10, 90);
+            this.onEvent('barricadeLost');
           }
         } else if (e.y + e.radius >= wallY) {
           e.y = wallY - e.radius;
@@ -260,6 +322,7 @@ export class World {
             this.structuresDirty = true;
             this.burst(t.x, t.y, '#aaaaaa', 14, 110);
             this.shake = Math.max(this.shake, 0.25);
+            this.onEvent('turretLost');
           }
         } else {
           this.wall.hp -= e.dps * 0.6 * dt;
@@ -361,7 +424,7 @@ export class World {
           p.active = false;
           const e = this.grid.nearest(p.tx, p.ty, p.radius, BOTH);
           if (e) {
-            this.damage(e, p.damage);
+            this.damage(e, p.damage, true);
             this.burst(p.tx, p.ty, '#ffffff', 3, 80);
           }
         } else {
@@ -405,7 +468,7 @@ export class World {
     if (d < (t ? t.radius + 5 : 10)) {
       p.active = false;
       const hit = t ?? this.grid.nearest(p.x, p.y, 18, BOTH);
-      if (hit) this.damage(hit, p.damage);
+      if (hit) this.damage(hit, p.damage, p.type === P_MISSILE);
       this.burst(p.x, p.y, color, 3, 70);
     } else if (p.life <= 0 || p.y < -60 || p.y > layout.wallY + 40 || p.x < -40 || p.x > WORLD_W + 40) {
       p.active = false;
@@ -424,7 +487,7 @@ export class World {
 
   private explode(x: number, y: number, r: number, dmg: number, layer: number, color: string): void {
     const n = this.grid.query(x, y, r, layer);
-    for (let k = 0; k < n; k++) this.damage(this.grid.at(k), dmg);
+    for (let k = 0; k < n; k++) this.damage(this.grid.at(k), dmg, true);
     const f = this.flashes.spawn();
     if (f) {
       f.ring = true;
@@ -519,7 +582,7 @@ export class World {
         const e = this.grid.at(k);
         if (e.lastHit === id) continue;
         e.lastHit = id;
-        this.damage(e, dmg);
+        this.damage(e, dmg, true);
       }
     }
     const f = this.flashes.spawn();
@@ -600,10 +663,32 @@ export class World {
   }
 
   // ───────── 처치/보상 ─────────
-  damage(e: Enemy, amount: number): void {
+  /** showNumber: 한 방짜리 공격만 숫자를 띄운다 (지속 피해까지 띄우면 화면이 숫자로 덮임) */
+  damage(e: Enemy, amount: number, showNumber = false): void {
     if (!e.active) return;
     e.hp -= amount;
+    e.flash = 0.08;
+    if (showNumber) {
+      const f = this.floats.spawn();
+      if (f) {
+        f.x = e.x + (Math.random() - 0.5) * 6;
+        f.y = e.y - e.radius - 2;
+        f.value = Math.round(amount);
+        f.life = f.maxLife = 0.6;
+      }
+    }
     if (e.hp <= 0) this.kill(e);
+  }
+
+  private updateFloats(dt: number): void {
+    const items = this.floats.items;
+    for (let i = 0; i < this.floats.count; i++) {
+      const f = items[i];
+      if (!f.active) continue;
+      f.life -= dt;
+      if (f.life <= 0) f.active = false;
+      else f.y -= 28 * dt;
+    }
   }
 
   private kill(e: Enemy): void {
@@ -611,6 +696,9 @@ export class World {
     const d = ENEMY_DEFS[e.kind];
     this.remaining[e.kind]--;
     this.kills++;
+    this.combo++;
+    this.comboTimer = COMBO_WINDOW;
+    if (this.combo > this.bestCombo) this.bestCombo = this.combo;
     this.hero.gold += d.gold;
     this.goldEarned += d.gold;
     const g = this.gems.spawn();
@@ -627,20 +715,92 @@ export class World {
     const big = e.kind === DRAGON;
     this.burst(e.x, e.y, d.color, big ? 40 : 4, big ? 160 : 60);
     if (e === this.boss) {
-      this.boss = null;
       this.shake = 0.8;
-      for (let i = 0; i < this.enemies.count; i++) {
-        const o = this.enemies.items[i];
-        if (o.active && o.kind === DRAGON) this.boss = o;
-      }
+      this.onEvent('bossKill');
+      this.findBoss();
+    }
+  }
+
+  private findBoss(): void {
+    this.boss = null;
+    for (let i = 0; i < this.enemies.count; i++) {
+      const o = this.enemies.items[i];
+      if (o.active && o.kind === DRAGON) this.boss = o;
     }
   }
 
   private gainXp(v: number): void {
     if (this.hero.addXp(v)) {
       this.levelsGained++;
-      this.onLevelUp();
+      this.onEvent('levelUp');
     }
+  }
+
+  // ───────── 전투 중 저장/복원 ─────────
+  snapshot(): BattleSnapshot {
+    const enemies: number[] = [];
+    for (let i = 0; i < this.enemies.count; i++) {
+      const e = this.enemies.items[i];
+      if (e.active) enemies.push(e.kind, r1(e.x), r1(e.y), r1(e.hp), r1(e.speed));
+    }
+    const zones: number[] = [];
+    for (let i = 0; i < this.zones.count; i++) {
+      const z = this.zones.items[i];
+      if (z.active) zones.push(r1(z.x), r1(z.y), r1(z.radius), r1(z.dps), z.slow, r1(z.life), z.maxLife);
+    }
+    let pendingXp = 0;
+    for (let i = 0; i < this.gems.count; i++) if (this.gems.items[i].active) pendingXp += this.gems.items[i].value;
+    return {
+      time: this.time,
+      waveSpawned: [...this.waveSpawned],
+      waveAcc: [...this.waveAcc],
+      remaining: [...this.remaining],
+      kills: this.kills,
+      goldEarned: this.goldEarned,
+      levelsGained: this.levelsGained,
+      bestCombo: this.bestCombo,
+      flameTime: this.flameTime,
+      flameLevel: this.flameLevel,
+      pendingXp,
+      cds: this.hero.skills.map((s) => r1(Math.max(0, s.cd))),
+      enemies,
+      zones,
+    };
+  }
+
+  /** startBattle(stage) 직후에 호출해서 저장된 전투 상태를 되살린다 */
+  restoreBattle(s: BattleSnapshot): void {
+    this.time = s.time;
+    this.waveSpawned = [...s.waveSpawned];
+    this.waveAcc = [...s.waveAcc];
+    s.remaining.forEach((v, i) => (this.remaining[i] = v));
+    this.kills = s.kills;
+    this.goldEarned = s.goldEarned;
+    this.levelsGained = s.levelsGained;
+    this.bestCombo = s.bestCombo;
+    this.flameTime = s.flameTime;
+    this.flameLevel = s.flameLevel;
+    s.cds.forEach((cd, i) => {
+      if (this.hero.skills[i]) this.hero.skills[i].cd = cd;
+    });
+    for (let k = 0; k + ENEMY_STRIDE <= s.enemies.length; k += ENEMY_STRIDE) {
+      const e = this.enemies.spawn();
+      if (!e) break;
+      this.initEnemy(e, s.enemies[k]);
+      e.x = s.enemies[k + 1];
+      e.y = s.enemies[k + 2];
+      e.hp = s.enemies[k + 3];
+      e.speed = s.enemies[k + 4];
+    }
+    for (let k = 0; k + ZONE_STRIDE <= s.zones.length; k += ZONE_STRIDE) {
+      const z = this.zones.spawn();
+      if (!z) break;
+      [z.x, z.y, z.radius, z.dps, z.slow, z.life, z.maxLife] = s.zones.slice(k, k + ZONE_STRIDE);
+    }
+    this.findBoss();
+    this.wallBucket = this.wallTenths();
+    this.grid.build(this.enemies.items, this.enemies.count);
+    if (s.pendingXp > 0) this.gainXp(s.pendingXp);
   }
 
   private flushGems(): void {
