@@ -11,6 +11,7 @@ import { BARRICADE, ENEMY_DEFS, OBSTACLE_DEFS, THORNS } from '../defs';
 import { CROPS, CROP_IDS, MEALS, MEAL_IDS } from '../farm';
 import type { Game } from '../game';
 import { PREP_ACTIONS, PREP_TABS, costText } from '../prep';
+import { SCIENCE } from '../science';
 import type { PrepId, PrepTab } from '../prep';
 
 const pct = (v: number): number => Math.max(0, Math.min(100, v * 100));
@@ -93,6 +94,7 @@ export class FortressView {
     if (g.hero.upgradePoints > 0) out.push({ text: `★${g.hero.upgradePoints} 강화 가능`, tab: 'hero' });
     if (!g.prep.lootDone && g.colony.lootGold > 0) out.push({ text: `💰 전리품 ${g.colony.lootGold}G`, tab: 'defense' });
     if (g.wall.hp < g.wall.maxHp * 0.6) out.push({ text: `🏰 성벽 ${Math.round((g.wall.hp / g.wall.maxHp) * 100)}%`, tab: 'defense', red: true });
+    if (g.science.library && g.science.scientists === 0) out.push({ text: '📜 과학자 없음', tab: 'science' });
     if (g.colony.idle > 0) out.push({ text: `🏠 대기 주민 ${g.colony.idle}명`, tab: 'people' });
     if (g.hero.sanity < 50) out.push({ text: `🧠 정신력 ${Math.round(g.hero.sanity)}`, tab: 'hero', red: true });
     return out;
@@ -138,7 +140,7 @@ export class FortressView {
       case 'farm':
         return this.farmPage(g);
       case 'science':
-        return this.science();
+        return this.science(g);
       case 'hero':
         return this.heroPage(g);
     }
@@ -210,8 +212,8 @@ export class FortressView {
     return `<section>
       <div class="card wide">${info('residents')}
         <div class="top"><span class="ic">👥</span><div class="name">요새 인구 ${g.population}명<small>평판 ${Math.round(c.reputation)} → ${nextText}</small></div></div>
-        <div class="stack">${seg(c.roles.engineer.count, '#c0874a')}${seg(c.roles.scout.count, '#5aa0d0')}${seg(g.farm.farmers, '#6fbf5a')}${seg(c.idle, '#777')}</div>
-        <div class="meta">🔨 공병 ${c.roles.engineer.count} · 🔭 정찰병 ${c.roles.scout.count} · 🧑‍🌾 농부 ${g.farm.farmers} · 🏠 대기 <b>${c.idle}</b></div>
+        <div class="stack">${seg(c.roles.engineer.count, '#c0874a')}${seg(c.roles.scout.count, '#5aa0d0')}${seg(g.farm.farmers, '#6fbf5a')}${seg(g.science.scientists, '#b48be0')}${seg(c.idle, '#777')}</div>
+        <div class="meta">🔨 공병 ${c.roles.engineer.count} · 🔭 정찰병 ${c.roles.scout.count} · 🧑‍🌾 농부 ${g.farm.farmers}${g.science.scientists ? ` · 📜 과학자 ${g.science.scientists}` : ''} · 🏠 대기 <b>${c.idle}</b></div>
       </div>
       <div class="grid">
         ${role('engineer', '🔨', '공병', `노동력 <b>${g.prep.labor}/${g.prep.laborMax}</b><br>기습 위험 ${Math.round(c.lootRiskChance * 100)}%`)}
@@ -263,13 +265,31 @@ export class FortressView {
     </section>`;
   }
 
-  private science(): string {
+  private science(g: Game): string {
+    const s = g.science;
+    const month = monthOf(g.stage);
+    const next = s.nextCost;
+    const build = next
+      ? this.act(g, 'library', s.library ? `📜 서고 Lv${s.library + 1}로` : '📜 서고 짓기', !s.library, costText(g.costOf('library')))
+      : '<div class="meta">최고 레벨이에요.</div>';
+    const lib = s.library
+      ? `<div class="meta">과학자 <b>${s.scientists}/${s.seats}</b>명 · 매달 <b>🔬+${s.perMonth}</b><br>유지비 ${s.upkeep(month)}G/달${seasonOfMonth(month) === 3 ? ' <span class="bad">(겨울 난방비 2배)</span>' : ''}</div>${stepper('sci', 'n', s.scientists)}`
+      : '<div class="meta">아직 서고가 없어요. 짓고 나면 대기 주민을 과학자로 배치해서 매달 과학을 쌓을 수 있어요.</div>';
+    const spec = s.specimenCount
+      ? `<div class="meta">연구 대기 <b>${s.specimenCount}개</b> (🔬${s.specimens})${s.library && s.scientists ? ' · 달 말에 연구' : ' · <span class="bad">과학자가 있어야 연구</span>'}</div>`
+      : '<div class="meta">전리품을 회수하면 몬스터 표본이 생겨요. 기습한 놈은 표본이 하나 더.</div>';
+    const labs = [['🌿', '약초원', '의학'], ['⚒️', '공방', '토목'], ['🔭', '관측탑', '천문·기상'], ['⚗️', '연금실', '원소']]
+      .map(([ic, n, f]) => `<div class="card locked"><div class="top"><span class="ic">${ic}</span><div class="name">${n}<small>${f}</small></div></div><div class="meta">3a-2에서</div></div>`)
+      .join('');
     return `<section>
-      <div class="card wide locked">
-        <div class="top"><span class="ic">🔬</span><div class="name">과학<small>단계 3a에서 열려요</small></div></div>
-        <div class="meta">📜 서고와 연구동(🌿 약초원 · ⚒️ 공방 · 🔭 관측탑 · ⚗️ 연금실)을 짓고,<br>
-        과학자를 배치해서 매달 과학을 쌓아요. 질병 치료, 농경, 토목, 천문·기상 연구가 기다리고 있어요.</div>
+      <div class="card wide"><div class="top"><span class="ic">🔬</span><div class="name">과학 ${s.points}<small>쌓인 과학 · 연구 목록은 다음 업데이트에서</small></div></div></div>
+      <div class="card wide ${!s.library ? 'hl' : ''}">${info('library')}
+        <div class="top"><span class="ic">📜</span><div class="name">서고<small>${s.library ? `Lv${s.library} / ${SCIENCE.maxLibraryLevel}` : '아직 없음'}</small></div></div>
+        ${lib}${build}
       </div>
+      <div class="card wide"><div class="top"><span class="ic">🧪</span><div class="name">몬스터 표본</div></div>${spec}</div>
+      <h3>연구동 (자리 3칸 · 4종 중 3개)</h3>
+      <div class="grid">${labs}</div>
     </section>`;
   }
 

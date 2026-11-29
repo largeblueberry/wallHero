@@ -66,6 +66,7 @@ src/
   grid.ts      공간 분할 그리드
   colony.ts    요새의 사람들 (공병·정찰병·병사·평판)
   farm.ts      농사와 식사
+  science.ts   서고·과학자·표본 (과학)
   calendar.ts  달력 (스테이지 1 = 3월)
   save.ts      체크포인트·세션 저장
   settings.ts  사용자 설정

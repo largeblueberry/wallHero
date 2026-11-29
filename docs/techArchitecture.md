@@ -60,6 +60,7 @@ wallHero의 **코드 구조, 최적화, 빌드·배포**를 정리한 문서입�
 | `world.ts` | 1025 | 전투: 생성·이동·공격·스킬·포탑·투사체·보상·헛것·콤보, 전투 스냅샷 | config, defs, entities, grid, pool, hero(타입) |
 | `colony.ts` | 372 | 인원(주민·공병·정찰병), 역할 레벨, 전리품·정찰 확률, 숨은 병사의 사기·숙련, 평판·합류·난민, 한 달 마무리 | config, defs |
 | `farm.ts` | 370 | 작물 4종, 파종·수확·썩음·첫서리, 식사·식단, 작물 질병 4종 | calendar |
+| `science.ts` | 140 | 서고, 과학자, 매달 과학, 유지비·겨울 난방비, 몬스터 표본 | calendar |
 | `prep.ts` | 132 | 주인공 7일 + 공병 노동력 예산, 행동 비용표, 요새 화면 탭 정의 | config |
 | `ui/fortress.ts` | 294 | 🏰 요새 화면 (준비 단계 전체 화면): 상단·할 일·정찰·탭 5개·하단 | calendar, colony, config, defs, farm, prep, game(타입) |
 | `calendar.ts` | 42 | 스테이지 → 실제 달(스테이지 1 = 3월)·계절·연차 | - |
@@ -208,10 +209,11 @@ frame(now)
 | `wallhero-settings-v1` | 설정 | 설정을 바꿀 때 | - |
 
 **버전과 마이그레이션 (저장 v2부터)**
-- 모든 저장에 `version` 필드가 있습니다. 현재 `SAVE_VERSION = 4`.
+- 모든 저장에 `version` 필드가 있습니다. 현재 `SAVE_VERSION = 5`.
   - v1 → v2: 버전 필드 도입
   - v2 → v3: `colony`(인원) 추가, 세션의 `daysLeft` → `prep { daysLeft, labor, laborMax, lootDone }`. 기존 진행에는 시작 인원(공병 4, 정찰병 2, 주민 6)이 들어감
   - v3 → v4: `farm`(농부 배치·밭·창고·식사·농사 레벨) 추가, `colony.reputation` 추가. 대기 주민 중 최대 4명을 감자·밀 농부로 옮기고 시작 식량(감자 50, 밀 90)을 줌
+  - v4 → v5: `science`(서고 레벨·과학자·과학·표본) 추가. 서고 없이 시작
 - 읽을 때 오래된 저장은 `MIGRATIONS[n]`(n → n+1 변환 함수)을 차례로 거쳐 최신 버전이 됩니다.
 - 저장 구조를 바꿀 때 할 일:
   1. `SAVE_VERSION`을 올린다.

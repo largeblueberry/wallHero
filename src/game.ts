@@ -13,6 +13,8 @@ import { InputManager } from './input';
 import { PREP_ACTIONS, PrepPhase, costText } from './prep';
 import type { PrepAction, PrepId } from './prep';
 import { Renderer } from './render';
+import { SCIENCE, Science } from './science';
+import type { ScienceReport } from './science';
 import { clearSession, readSave, readSession, writeSave, writeSession } from './save';
 import type { SaveData, SessionData } from './save';
 import { SENSITIVITIES, loadSettings, saveSettings, settings } from './settings';
@@ -37,6 +39,7 @@ export class Game {
   readonly prep = new PrepPhase();
   readonly colony = new Colony();
   readonly farm = new Farm();
+  readonly science = new Science();
   /** 브리핑/준비 단계에서 보여줄 다음 스테이지 적 수 */
   readonly upcoming = [0, 0, 0, 0];
   readonly input: InputManager;
@@ -248,6 +251,7 @@ export class Game {
     this.wall.reset();
     this.colony.reset();
     this.farm.reset();
+    this.science.reset();
     this.world.restore([], []);
     this.stage = 1;
     this.colony.scout(1, true); // 첫 정찰은 반드시 성공
@@ -255,9 +259,9 @@ export class Game {
     this.showBriefing();
   }
 
-  /** 요새 전체 인구 (주민 + 공병 + 정찰병 + 농부) */
+  /** 요새 전체 인구 (주민 + 공병 + 정찰병 + 농부 + 과학자) */
   get population(): number {
-    return this.colony.population + this.farm.farmers;
+    return this.colony.population + this.farm.farmers + this.science.scientists;
   }
 
   /** 매달 밥을 먹는 사람 (인구 + 숨은 병사) */
@@ -386,6 +390,13 @@ export class Game {
     this.togglePause();
   }
 
+  private scienceReportHtml(r: ScienceReport): string {
+    if (!this.science.library) return '';
+    if (r.unpaid) return '<p class="bad">📜 서고 유지비를 못 내서 이번 달 연구가 멈췄어요</p>';
+    const spec = r.specimensUsed ? ` + 표본 ${r.specimensUsed}개 ${r.fromSpecimens}` : '';
+    return `<p class="muted">📜 과학 +${r.gained}${spec} → 🔬${this.science.points} · 유지비 ${r.upkeep}G</p>`;
+  }
+
   private endBattle(win: boolean): void {
     this.state = 'result';
     setKeepAwake(false);
@@ -399,7 +410,8 @@ export class Game {
       const repStart = Math.round(c.reputation);
       // 1) 농사와 식사
       const fr = this.farm.endMonth(monthOf(this.stage), this.eaters);
-      c.removePeople(fr.sickDeaths + fr.leavers);
+      const lose = fr.sickDeaths + fr.leavers;
+      this.science.remove(lose - c.removePeople(lose)); // 과학자는 마지막에 떠난다
       this.hero.stamina = Math.max(0, Math.min(this.hero.maxStamina, this.hero.stamina + fr.stamina));
       this.hero.sanity = Math.max(0, Math.min(this.hero.maxSanity, this.hero.sanity + fr.sanity));
       // 2) 사람들: 사기·평판·수입·합류
@@ -415,7 +427,10 @@ export class Game {
         nextMonth: monthOf(this.stage + 1),
       });
       this.hero.gold += bonus + month.income;
-      // 3) 정찰병은 승리 직후 다음 달 적을 살피러 떠난다
+      // 3) 과학: 서고 유지비를 내면 과학이 쌓인다
+      const sr = this.science.endMonth(monthOf(this.stage), this.hero.gold);
+      this.hero.gold -= sr.upkeep;
+      // 4) 정찰병은 승리 직후 다음 달 적을 살피러 떠난다
       const intel = c.scout(this.stage + 1);
       const scoutLine =
         intel.sent === 0
@@ -428,6 +443,7 @@ export class Game {
         <p>처치 ${w.kills} · 최고 콤보 ${w.bestCombo}<br>골드 ${w.goldEarned} + 보너스 ${bonus} + 잡일 수입 ${month.income}<br>
         레벨 업 ${w.levelsGained}회 → 강화 포인트 ★${this.hero.upgradePoints}</p>
         ${this.farmReportHtml(fr)}
+        ${this.scienceReportHtml(sr)}
         <p class="muted">🪖 사기 ${moraleStart} → ${Math.round(c.morale)}${w.turretsLost ? ` (포탑 ${w.turretsLost}개 잃음)` : ''} · 📣 평판 ${repStart} → ${Math.round(c.reputation)}<br>
         ${people} · 👥 ${this.population}명<br>
         💰 회수 가능한 전리품 ${month.lootGold}G · ${scoutLine}</p>
@@ -589,6 +605,8 @@ export class Game {
         const [role, d] = arg.split(':');
         return this.assignRole(role as RoleId, Number(d));
       }
+      case 'sci':
+        return this.assignScientist(Number(arg.split(':')[1]));
       case 'farmer': {
         const [crop, d] = arg.split(':');
         return this.assignFarmer(crop as CropId, Number(d));
@@ -661,6 +679,14 @@ export class Game {
   }
 
   // ───────── 비용과 행동 ─────────
+  /** 행동의 실제 비용. 서고는 레벨마다 비용이 다르다. */
+  costOf(id: PrepId): PrepAction {
+    const a = PREP_ACTIONS[id];
+    if (id !== 'library') return a;
+    const c = this.science.nextCost ?? SCIENCE.libraryCost[SCIENCE.maxLibraryLevel - 1];
+    return { ...a, gold: c.gold, labor: c.labor };
+  }
+
   private cantAfford(a: PrepAction): string | null {
     if (this.hero.gold < a.gold) return '골드가 부족해요';
     if (this.hero.stamina < a.stamina) return '스태미나가 부족해요 (휴식 필요)';
@@ -691,7 +717,7 @@ export class Game {
 
   /** 행동을 못 하는 이유 (없으면 null). 요새 화면이 버튼을 흐리게 할 때도 쓴다. */
   actionBlock(id: PrepId): string | null {
-    const a = PREP_ACTIONS[id];
+    const a = this.costOf(id);
     switch (id) {
       case 'barricade':
       case 'thorns': {
@@ -717,6 +743,9 @@ export class Game {
       case 'sleep':
         if (this.hero.stamina >= this.hero.maxStamina && this.hero.sanity >= this.hero.maxSanity) return '이미 충분히 쉬었어요';
         return null;
+      case 'library':
+        if (!this.science.nextCost) return '서고가 이미 최고 레벨이에요';
+        return this.cantAfford(a);
       case 'train':
         if (this.colony.profLevel >= COLONY.maxProfLevel) return '병사 숙련도가 최고 수준이에요';
         return this.cantAfford(a);
@@ -731,7 +760,7 @@ export class Game {
       this.ui.toast(err);
       return;
     }
-    const a = PREP_ACTIONS[id];
+    const a = this.costOf(id);
     const h = this.hero;
     switch (id) {
       case 'cannon':
@@ -765,6 +794,12 @@ export class Game {
         break;
       case 'loot':
         this.collectLoot(a);
+        break;
+      case 'library':
+        this.pay(a);
+        this.science.build();
+        this.ui.toast(this.science.library === 1 ? '📜 서고 완공! 과학자를 배치하세요' : `📜 서고 Lv${this.science.library}`);
+        vibrate(HAPTIC.levelUp);
         break;
     }
     this.refreshFortress();
@@ -802,6 +837,8 @@ export class Game {
     this.prep.spendLabor(a.labor);
     this.hero.gold += res.gold;
     const enemy = ENEMY_DEFS[res.kind].name;
+    const nSpec = this.science.addSpecimen(res.kind, res.ambush);
+    const specLine = `<p class="muted">🧪 ${enemy} 표본 ${nSpec}개 확보${this.science.library ? ' (과학자가 이번 달 말에 연구)' : ' (서고를 지으면 연구할 수 있어요)'}</p>`;
     let body: string;
     if (!res.ambush) {
       body = `<p>공병들이 쓰러진 적들 사이에서 쓸 만한 것을 모았어요.</p><p><b>💰 +${res.gold}G</b></p>`;
@@ -817,9 +854,10 @@ export class Game {
       }
       body = `<p>⚠️ <b>기습!</b> 숨이 붙어 있던 ${enemy}이(가) 공병을 덮쳤어요.</p>
         <p>${hurt}<br>놀라서 절반만 챙겼어요. <b>💰 +${res.gold}G</b></p>
+        <p class="muted">대신 살아 있던 놈이라 표본이 더 귀해요.</p>
         <p class="muted">공병 레벨이 오르면 기습 위험이 줄어요. (지금 ${Math.round(c.lootRiskChance * 100)}%)</p>`;
     }
-    this.ui.showModal(`<h2>💰 전리품 회수</h2>${body}<button class="mbtn primary" data-act="ok">확인</button>`, {
+    this.ui.showModal(`<h2>💰 전리품 회수</h2>${body}${specLine}<button class="mbtn primary" data-act="ok">확인</button>`, {
       ok: () => {
         this.ui.hideModal();
         this.roleLevelToast('engineer', res.levelUps);
@@ -844,6 +882,18 @@ export class Game {
       this.prep.adjustLabor(delta * per);
     }
     c.assign(role, delta);
+    this.saveSession();
+    this.refreshFortress();
+  }
+
+  private assignScientist(delta: number): void {
+    const s = this.science;
+    if (!s.library) return this.ui.toast('먼저 📜 서고를 지으세요');
+    if (!s.canAssign(delta, this.colony.idle)) {
+      return this.ui.toast(delta < 0 ? '더 뺄 과학자가 없어요' : this.colony.idle < delta ? '대기 중인 주민이 없어요' : `서고 Lv${s.library}는 과학자 ${s.seats}명까지`);
+    }
+    s.scientists += delta;
+    this.colony.idle -= delta;
     this.saveSession();
     this.refreshFortress();
   }
@@ -925,6 +975,17 @@ export class Game {
           <p class="hint">❄️ 11월 말 첫서리 · 12~2월 농사 불가 · 봄 첫 수확 전 보릿고개에 대비해 가을에 밀·쌀을 비축하세요.</p>`;
         break;
       }
+      case 'library': {
+        const s = this.science;
+        const rows = SCIENCE.libraryCost.map((c, i) => `Lv${i + 1}: ${c.gold}G · 🔨${c.labor} · 과학자 ${SCIENCE.seats[i + 1]}명 · 유지비 ${(i + 1) * SCIENCE.upkeepPerLevel}G`).join('<br>');
+        html = `<h2>📜 서고 <small>${s.library ? `Lv${s.library}` : '아직 없음'}</small></h2>
+          <p>요새의 기본 연구 건물이에요. 과학자를 두면 매달 과학(🔬)이 쌓여요.</p>
+          <p class="muted">${rows}</p>
+          <p class="hint">❄️ 겨울(12~2월)에는 난방비로 유지비가 2배예요. 유지비를 못 내면 그 달 연구가 멈춰요.</p>
+          <p class="hint">🧪 전리품을 회수하면 몬스터 표본을 얻어요. 과학자가 있으면 달 말에 연구해서 과학으로 바꿔요. (좀비·고블린 ${SCIENCE.specimenValue[0]}, 가고일 ${SCIENCE.specimenValue[2]}, 드래곤 ${SCIENCE.specimenValue[3]})</p>
+          <p class="muted">과학을 쓰는 연구(의학·농경·토목·천문기상)와 연구동 4종은 다음 업데이트(3a-2)에서 열려요.</p>`;
+        break;
+      }
       default: {
         if (!(CROP_IDS as string[]).includes(what)) return;
         const k = what as CropId;
@@ -950,6 +1011,7 @@ export class Game {
       obstacles: this.world.obstacles.map((o) => ({ kind: o.kind, x: o.x, dy: o.dy, hp: o.hp })),
       colony: this.colony.toData(),
       farm: this.farm.toData(),
+      science: this.science.toData(),
     };
   }
 
@@ -983,6 +1045,7 @@ export class Game {
     this.wall.maxHp = d.wall.maxHp;
     this.colony.fromData(d.colony);
     this.farm.fromData(d.farm);
+    this.science.fromData(d.science);
     this.world.restore(d.turrets, d.obstacles);
   }
 

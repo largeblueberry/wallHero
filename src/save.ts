@@ -11,11 +11,13 @@ import { defaultColonyData } from './colony';
 import type { ColonyData } from './colony';
 import { defaultFarmData } from './farm';
 import type { FarmData } from './farm';
+import { defaultScienceData } from './science';
+import type { ScienceData } from './science';
 import type { HeroData } from './hero';
 import type { PrepState } from './prep';
 import type { BattleSnapshot } from './world';
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 const SAVE_KEY = 'wallhero-save';
 const SESSION_KEY = 'wallhero-session';
@@ -34,6 +36,7 @@ export interface SaveData {
   obstacles: { kind: number; x: number; dy: number; hp: number }[];
   colony: ColonyData;
   farm: FarmData;
+  science: ScienceData;
 }
 
 export interface SessionData extends SaveData {
@@ -70,6 +73,8 @@ const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
     colony.reputation = 50;
     return { ...d, version: 4, colony, farm };
   },
+  // v4 → v5: 과학(서고·과학자·표본) 추가. 처음엔 서고가 없다.
+  4: (d) => ({ ...d, version: 5, science: defaultScienceData() }),
 };
 
 function migrate<T>(raw: unknown): T | null {

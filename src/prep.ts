@@ -12,7 +12,7 @@ import type { Hero } from './hero';
 /** 비용이 드는 준비 행동 */
 export type PrepId =
   | 'repair' | 'barricade' | 'thorns' | 'cannon' | 'ballista' | 'loot'
-  | 'upgrade' | 'rest' | 'sleep' | 'train';
+  | 'library' | 'upgrade' | 'rest' | 'sleep' | 'train';
 
 /** 요새 화면의 탭 (D34: 단계 4에서 영웅 탭 추가 예정) */
 export type PrepTab = 'defense' | 'people' | 'farm' | 'science' | 'hero';
@@ -45,6 +45,8 @@ export const PREP_ACTIONS: Record<PrepId, PrepAction> = {
   cannon: { id: 'cannon', icon: '💣', name: '지상 포탑', days: 0, gold: 50, stamina: 0, labor: 5 },
   ballista: { id: 'ballista', icon: '🎯', name: '대공 포탑', days: 0, gold: 50, stamina: 0, labor: 5 },
   loot: { id: 'loot', icon: '💰', name: '전리품 회수', days: 0, gold: 0, stamina: 0, labor: 4 },
+  // 서고: 실제 비용은 레벨마다 다르다 (science.ts SCIENCE.libraryCost, Game.costOf)
+  library: { id: 'library', icon: '📜', name: '서고', days: 0, gold: 60, stamina: 0, labor: 8 },
   // 주인공의 7일을 쓴다
   upgrade: { id: 'upgrade', icon: '⭐', name: '스킬 강화', days: 0.5, gold: 0, stamina: 0, labor: 0 },
   rest: { id: 'rest', icon: '☕', name: '휴식', days: 0.5, gold: 0, stamina: 0, labor: 0 },
