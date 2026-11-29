@@ -4,13 +4,24 @@
 // - 체크포인트(SAVE_KEY): 스테이지 시작 시점. 패배하면 여기서 다시 도전.
 // - 세션(SESSION_KEY): 준비·전투 도중의 현재 상태. 앱을 닫았다 켜면 여기서 이어서.
 //   몇 초마다, 그리고 앱이 백그라운드로 갈 때 저장된다.
+//
+// 버전 관리: 저장 구조가 바뀌면 SAVE_VERSION을 올리고 MIGRATIONS에 변환 함수를 하나 추가한다.
+// 읽을 때 오래된 저장은 한 버전씩 차례로 변환된다 (v1 → v2 → v3 …).
 import type { HeroData } from './hero';
 import type { BattleSnapshot } from './world';
 
-const SAVE_KEY = 'wallhero-save-v1';
-const SESSION_KEY = 'wallhero-session-v1';
+export const SAVE_VERSION = 2;
+
+const SAVE_KEY = 'wallhero-save';
+const SESSION_KEY = 'wallhero-session';
+/** v1 시절 키 이름. 읽을 때만 사용하고, 새 키로 옮긴 뒤 지운다. */
+const LEGACY_KEYS: Record<string, string> = {
+  [SAVE_KEY]: 'wallhero-save-v1',
+  [SESSION_KEY]: 'wallhero-session-v1',
+};
 
 export interface SaveData {
+  version: number;
   stage: number;
   hero: HeroData;
   wall: { hp: number; maxHp: number };
@@ -25,9 +36,32 @@ export interface SessionData extends SaveData {
   savedAt: number;
 }
 
+type Raw = Record<string, unknown>;
+
+/** MIGRATIONS[n]: 버전 n 저장을 n+1로 바꾼다 */
+const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
+  // v1 → v2: 버전 필드 도입 (구조는 동일)
+  1: (d) => ({ ...d, version: 2 }),
+};
+
+function migrate<T>(raw: unknown): T | null {
+  if (!raw || typeof raw !== 'object') return null;
+  let d = raw as Raw;
+  let v = typeof d.version === 'number' ? d.version : 1;
+  while (v < SAVE_VERSION) {
+    const step = MIGRATIONS[v];
+    if (!step) return null;
+    d = step(d);
+    v++;
+  }
+  // 더 새로운 버전(다른 기기에서 업데이트된 앱 등)은 읽지 않는다
+  return v === SAVE_VERSION ? (d as T) : null;
+}
+
 function write(key: string, d: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(d));
+    localStorage.removeItem(LEGACY_KEYS[key]);
   } catch {
     // 저장 공간 부족/사생활 보호 모드 등: 저장 없이 계속 진행
   }
@@ -35,22 +69,26 @@ function write(key: string, d: unknown): void {
 
 function read<T>(key: string): T | null {
   try {
-    const s = localStorage.getItem(key);
-    return s ? (JSON.parse(s) as T) : null;
+    const s = localStorage.getItem(key) ?? localStorage.getItem(LEGACY_KEYS[key]);
+    return s ? migrate<T>(JSON.parse(s)) : null;
   } catch {
     return null;
   }
 }
 
-export const writeSave = (d: SaveData): void => write(SAVE_KEY, d);
-export const readSave = (): SaveData | null => read<SaveData>(SAVE_KEY);
-export const writeSession = (d: SessionData): void => write(SESSION_KEY, d);
-export const readSession = (): SessionData | null => read<SessionData>(SESSION_KEY);
-
-export function clearSession(): void {
+function remove(key: string): void {
   try {
-    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(key);
+    localStorage.removeItem(LEGACY_KEYS[key]);
   } catch {
     // 무시
   }
 }
+
+type Unversioned<T> = Omit<T, 'version'>;
+
+export const writeSave = (d: Unversioned<SaveData>): void => write(SAVE_KEY, { ...d, version: SAVE_VERSION });
+export const readSave = (): SaveData | null => read<SaveData>(SAVE_KEY);
+export const writeSession = (d: Unversioned<SessionData>): void => write(SESSION_KEY, { ...d, version: SAVE_VERSION });
+export const readSession = (): SessionData | null => read<SessionData>(SESSION_KEY);
+export const clearSession = (): void => remove(SESSION_KEY);

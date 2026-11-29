@@ -1,4 +1,5 @@
 // Canvas 2D 렌더링. 수천 마리를 그리기 위해 같은 종류의 적을 하나의 path로 묶어 한 번에 fill 한다.
+import { calendarLabel, seasonIcon } from './calendar';
 import { AIR, PREP_DAYS, WORLD_W, layout } from './config';
 import { BARRICADE, DRAGON, ENEMY_DEFS, OBSTACLE_DEFS, SKILL_DEFS, TURRET_DEFS, skillRadius, skillRange } from './defs';
 import { P_ARROW, P_BOLT, P_CANNON, P_FIREBALL } from './entities';
@@ -614,15 +615,15 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 13px sans-serif';
-    ctx.fillText(`STAGE ${g.stage}`, 8, 13);
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText(`${seasonIcon(g.stage)} STAGE ${g.stage}`, 8, 13);
 
     // 남은 적 (종류 + 숫자). 정신력이 낮으면 숫자가 부정확해진다.
     const battle = g.state === 'battle';
     const counts = battle ? w.remaining : g.upcoming;
     const hal = g.hero.hallucination;
     ctx.font = 'bold 12px sans-serif';
-    let x = 86;
+    let x = 100;
     for (let kind = 0; kind < counts.length; kind++) {
       if (battle ? !w.stageKinds.includes(kind) : counts[kind] <= 0) continue;
       let c = counts[kind];
@@ -684,10 +685,13 @@ export class Renderer {
       ctx.fillRect(WORLD_W / 2 - pw / 2, top + 40, pw, 5);
       ctx.fillStyle = '#ffd34d';
       ctx.fillRect(WORLD_W / 2 - pw / 2, top + 40, pw * (g.prep.daysLeft / PREP_DAYS), 5);
+      ctx.fillStyle = '#b8b8c8';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(calendarLabel(g.stage), WORLD_W / 2, top + 58);
       if (g.prep.placing !== null) {
         ctx.fillStyle = '#ffffff';
         ctx.font = '12px sans-serif';
-        ctx.fillText(`노란 영역을 탭해서 ${OBSTACLE_DEFS[g.prep.placing].name} 설치`, WORLD_W / 2, top + 60);
+        ctx.fillText(`노란 영역을 탭해서 ${OBSTACLE_DEFS[g.prep.placing].name} 설치`, WORLD_W / 2, top + 78);
       }
       ctx.textAlign = 'left';
     }

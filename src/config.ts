@@ -9,8 +9,6 @@ export const AIR = 2;
 export const BOTH = GROUND | AIR;
 
 export const PREP_DAYS = 7;
-/** 준비 단계에서 아무것도 안 해도 흘러가는 시간: 실제 N초 = 게임 1일 */
-export const SECONDS_PER_DAY = 8;
 export const TURRET_SLOTS = 6;
 export const MAX_ENEMIES = 4000;
 

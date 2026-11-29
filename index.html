@@ -31,7 +31,16 @@
       }
       .bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; height: 100%; }
       #skillbar { grid-template-rows: repeat(2, 1fr); }
-      #prepbar { grid-template-rows: repeat(3, 1fr); }
+      #prepbar { display: flex; flex-direction: column; gap: 6px; }
+      #prepbar .tabs { display: flex; gap: 6px; height: 34px; flex: none; }
+      #prepbar .grid { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 6px; min-height: 0; }
+      .tab {
+        position: relative; flex: 1; border: 1px solid #3a3a4c; border-radius: 8px; background: #1b1b27;
+        color: #aab; font: inherit; font-size: 13px; padding: 0 4px; white-space: nowrap;
+      }
+      .tab.on { background: #2f2f46; color: #fff; border-color: #6a6a90; }
+      .tab.start { flex: 1.3; background: #5a2a2a; border-color: #a44; color: #fff; font-weight: 600; }
+      .tab .badge { color: #ffd34d; font-weight: 700; margin-left: 3px; }
       .btn {
         position: relative; overflow: hidden; border: 1px solid #3a3a4c; border-radius: 10px;
         background: #232332; color: #eee; font: inherit; font-size: 12px; padding: 2px;

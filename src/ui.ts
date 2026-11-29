@@ -2,7 +2,8 @@
 // 버튼은 터치하기 쉬운 HTML로 만들고, 게임 화면 자체는 Canvas가 그린다.
 import { SKILL_DEFS, skillCooldown } from './defs';
 import type { Hero } from './hero';
-import { PREP_ACTIONS } from './prep';
+import { PREP_ACTIONS, PREP_TABS } from './prep';
+import type { PrepTab } from './prep';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -33,6 +34,8 @@ export class UI {
   private readonly lastCd: number[] = [];
   private readonly lastCls: string[] = [];
   private readonly prepBtns = new Map<string, PrepButton>();
+  private readonly tabBtns = new Map<PrepTab, { el: HTMLElement; badge: HTMLElement }>();
+  private prepTab: PrepTab = 'defense';
   private actions: Record<string, () => void> = {};
   private toastTimer = 0;
 
@@ -54,14 +57,36 @@ export class UI {
       this.lastCls.push('');
     });
 
+    // 준비 화면 = 탭 줄 (탭들 + 전투 시작) + 현재 탭의 행동 버튼
+    const tabRow = document.createElement('div');
+    tabRow.className = 'tabs';
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    this.prepBar.append(tabRow, grid);
+    for (const t of PREP_TABS) {
+      const b = document.createElement('button');
+      b.className = 'tab';
+      b.innerHTML = `${t.icon} ${t.name}<span class="badge"></span>`;
+      b.addEventListener('click', () => this.setPrepTab(t.id));
+      tabRow.appendChild(b);
+      this.tabBtns.set(t.id, { el: b, badge: b.querySelector('.badge') as HTMLElement });
+    }
     for (const a of PREP_ACTIONS) {
       const b = document.createElement('button');
-      b.className = 'btn' + (a.id === 'start' ? ' primary' : '');
-      b.innerHTML = `<span class="ic">${a.icon}</span><span class="nm">${a.name}</span><span class="sub">${a.sub}</span>`;
+      if (a.tab === null) {
+        b.className = 'tab start';
+        b.textContent = `${a.icon} ${a.name}`;
+        tabRow.appendChild(b);
+      } else {
+        b.className = 'btn';
+        b.dataset.tab = a.tab;
+        b.innerHTML = `<span class="ic">${a.icon}</span><span class="nm">${a.name}</span><span class="sub">${a.sub}</span>`;
+        grid.appendChild(b);
+      }
       b.addEventListener('click', () => h.onPrep(a.id));
-      this.prepBar.appendChild(b);
-      this.prepBtns.set(a.id, { el: b, sub: b.querySelector('.sub') as HTMLElement, key: '' });
+      this.prepBtns.set(a.id, { el: b, sub: (b.querySelector('.sub') as HTMLElement) ?? b, key: '' });
     }
+    this.setPrepTab('defense');
 
     this.pauseBtn.addEventListener('click', () => h.onPause());
     this.modal.addEventListener('click', (e) => {
@@ -104,6 +129,25 @@ export class UI {
         this.lastCd[i] = q;
       }
     }
+  }
+
+  setPrepTab(tab: PrepTab): void {
+    this.prepTab = tab;
+    for (const [id, t] of this.tabBtns) t.el.classList.toggle('on', id === tab);
+    for (const p of this.prepBtns.values()) {
+      const t = p.el.dataset.tab;
+      if (t) p.el.classList.toggle('hidden', t !== tab);
+    }
+  }
+
+  get currentPrepTab(): PrepTab {
+    return this.prepTab;
+  }
+
+  /** 탭 이름 옆 작은 표시 (예: 주인공 탭에 ★2) */
+  setTabBadge(tab: PrepTab, text: string): void {
+    const t = this.tabBtns.get(tab);
+    if (t && t.badge.textContent !== text) t.badge.textContent = text;
   }
 
   setPrep(id: string, disabled: boolean, active: boolean, sub?: string): void {

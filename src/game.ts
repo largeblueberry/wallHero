@@ -1,5 +1,6 @@
 // 게임 전체 흐름(상태 머신)과 메인 루프.
 //   title → briefing → prep(7일) → battle → result → briefing(다음 스테이지) ...
+import { calendarLabel } from './calendar';
 import { AIR, WORLD_W, clamp, computeLayout, layout } from './config';
 import { BALLISTA, BARRICADE, CANNON, ENEMY_DEFS, OBSTACLE_DEFS, THORNS, stageCounts } from './defs';
 import { HAPTIC, setKeepAwake, vibrate } from './device';
@@ -260,7 +261,7 @@ export class Game {
       : '';
     this.ui.showModal(
       `<h2>STAGE ${this.stage} 정찰 보고</h2>
-      <p class="muted">다음 적이 성벽으로 다가오고 있어요.</p>
+      <p class="muted">${calendarLabel(this.stage)} · 다음 적이 성벽으로 다가오고 있어요.</p>
       ${rows}${airHint}
       <p class="muted">성벽 ${Math.ceil(this.wall.hp)}/${this.wall.maxHp} · 💰 ${this.hero.gold} · ★${this.hero.upgradePoints}</p>
       <button class="mbtn primary" data-act="prep">게임 준비 (7일)</button>`,
@@ -293,7 +294,7 @@ export class Game {
     this.ui.hideModal();
     this.enterPrepView();
     this.saveSession();
-    this.ui.toast('적 도착까지 7일! 시간이 흐르고 있어요');
+    this.ui.toast('적 도착까지 7일. 행동할 때만 시간이 흘러요');
   }
 
   private startBattle(): void {
@@ -371,7 +372,7 @@ export class Game {
     const where = this.state === 'battle' ? '전투' : '준비';
     this.ui.showModal(
       `<h2>일시정지</h2>
-      <p class="muted">STAGE ${this.stage} · ${where} 중 · 진행 상황은 자동 저장돼요</p>
+      <p class="muted">STAGE ${this.stage} · ${calendarLabel(this.stage)} · ${where} 중<br>진행 상황은 자동 저장돼요</p>
       <button class="mbtn primary" data-act="resume">계속하기</button>
       <button class="mbtn" data-act="settings">⚙️ 설정</button>
       <button class="mbtn" data-act="title">타이틀로</button>`,
@@ -435,7 +436,8 @@ export class Game {
     this.input.resetDrag();
     this.input.takeSkillKey();
     if (this.input.takeTap() && this.prep.placing !== null) this.tryPlace(this.input.tapX, this.input.tapY);
-    if (this.prep.update(dt, this.hero)) {
+    // 시간은 행동할 때만 흐른다. 7일을 다 쓰면 (강화 선택 창이 닫힌 뒤) 전투 시작.
+    if (this.prep.timeUp) {
       this.ui.toast('적이 도착했다!');
       this.startBattle();
       return;
@@ -609,10 +611,12 @@ export class Game {
       const sub = a.id === 'upgrade' ? `반나절 · ★${this.hero.upgradePoints}` : undefined;
       this.ui.setPrep(a.id, blocked, a.id === placingId, sub);
     }
+    const pts = this.hero.upgradePoints;
+    this.ui.setTabBadge('hero', pts > 0 ? `★${pts}` : '');
   }
 
   // ───────── 저장 ─────────
-  private currentData(): SaveData {
+  private currentData(): Omit<SaveData, 'version'> {
     return {
       stage: this.stage,
       hero: this.hero.toData(),
