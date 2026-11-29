@@ -629,11 +629,17 @@ export class Renderer {
       let c = counts[kind];
       let text: string;
       if (battle && hal > 0.8 && Math.sin(g.clock * 3 + kind) > 0.2) text = '??';
+      else if (!battle && !g.intelKnows(kind, 'count')) text = '???'; // 정찰 실패로 모르는 숫자
       else {
         if (battle && hal > 0.3 && c > 0) c = Math.max(0, c + Math.round(Math.sin(g.clock * 0.9 + kind * 1.7) * hal * 10));
         text = String(c);
       }
-      this.icon(x + 5, 13, kind);
+      if (!battle && !g.intelKnows(kind, 'kind')) {
+        ctx.fillStyle = '#666';
+        ctx.beginPath();
+        ctx.arc(x + 5, 13, 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else this.icon(x + 5, 13, kind);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(text, x + 13, 13);
       x += 13 + ctx.measureText(text).width + 12;
@@ -687,7 +693,7 @@ export class Renderer {
       ctx.fillRect(WORLD_W / 2 - pw / 2, top + 40, pw * (g.prep.daysLeft / PREP_DAYS), 5);
       ctx.fillStyle = '#b8b8c8';
       ctx.font = '11px sans-serif';
-      ctx.fillText(calendarLabel(g.stage), WORLD_W / 2, top + 58);
+      ctx.fillText(`${calendarLabel(g.stage)} · 🔨 공병 노동력 ${g.prep.labor}/${g.prep.laborMax}`, WORLD_W / 2, top + 58);
       if (g.prep.placing !== null) {
         ctx.fillStyle = '#ffffff';
         ctx.font = '12px sans-serif';

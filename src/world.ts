@@ -35,6 +35,7 @@ export interface BattleSnapshot {
   goldEarned: number;
   levelsGained: number;
   bestCombo: number;
+  turretsLost?: number;
   flameTime: number;
   flameLevel: number;
   pendingXp: number;
@@ -73,6 +74,9 @@ export class World {
   boss: Enemy | null = null;
   combo = 0;
   bestCombo = 0;
+  /** 포탑 연사 속도 배율. 숨은 병사의 사기 × 숙련도 (D29). game이 전투 시작 때 넣어준다. */
+  turretRateMul = 1;
+  turretsLost = 0;
   onEvent: (e: WorldEvent) => void = () => {};
 
   private comboTimer = 0;
@@ -109,6 +113,7 @@ export class World {
     this.levelsGained = 0;
     this.phantomAcc = 0;
     this.bestCombo = 0;
+    this.turretsLost = 0;
     this.wallBucket = this.wallTenths();
     for (const s of this.hero.skills) s.cd = 0;
     this.relayout();
@@ -322,6 +327,7 @@ export class World {
             this.structuresDirty = true;
             this.burst(t.x, t.y, '#aaaaaa', 14, 110);
             this.shake = Math.max(this.shake, 0.25);
+            this.turretsLost++;
             this.onEvent('turretLost');
           }
         } else {
@@ -362,7 +368,7 @@ export class World {
         t.cd = 0.15;
         continue;
       }
-      t.cd = d.reload;
+      t.cd = d.reload / this.turretRateMul;
       t.aim = Math.atan2(target.y - t.y, target.x - t.x);
       const dmg = d.damage * this.hero.turretDmgMul;
       if (t.kind === CANNON) {
@@ -759,6 +765,7 @@ export class World {
       goldEarned: this.goldEarned,
       levelsGained: this.levelsGained,
       bestCombo: this.bestCombo,
+      turretsLost: this.turretsLost,
       flameTime: this.flameTime,
       flameLevel: this.flameLevel,
       pendingXp,
@@ -778,6 +785,7 @@ export class World {
     this.goldEarned = s.goldEarned;
     this.levelsGained = s.levelsGained;
     this.bestCombo = s.bestCombo;
+    this.turretsLost = s.turretsLost ?? 0;
     this.flameTime = s.flameTime;
     this.flameLevel = s.flameLevel;
     s.cds.forEach((cd, i) => {

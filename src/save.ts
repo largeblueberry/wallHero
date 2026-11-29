@@ -7,10 +7,13 @@
 //
 // 버전 관리: 저장 구조가 바뀌면 SAVE_VERSION을 올리고 MIGRATIONS에 변환 함수를 하나 추가한다.
 // 읽을 때 오래된 저장은 한 버전씩 차례로 변환된다 (v1 → v2 → v3 …).
+import { defaultColonyData } from './colony';
+import type { ColonyData } from './colony';
 import type { HeroData } from './hero';
+import type { PrepState } from './prep';
 import type { BattleSnapshot } from './world';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 const SAVE_KEY = 'wallhero-save';
 const SESSION_KEY = 'wallhero-session';
@@ -27,11 +30,12 @@ export interface SaveData {
   wall: { hp: number; maxHp: number };
   turrets: { kind: number; slot: number; hp: number }[];
   obstacles: { kind: number; x: number; dy: number; hp: number }[];
+  colony: ColonyData;
 }
 
 export interface SessionData extends SaveData {
   phase: 'prep' | 'battle';
-  daysLeft: number;
+  prep: PrepState;
   battle: BattleSnapshot | null;
   savedAt: number;
 }
@@ -42,6 +46,17 @@ type Raw = Record<string, unknown>;
 const MIGRATIONS: Record<number, (d: Raw) => Raw> = {
   // v1 → v2: 버전 필드 도입 (구조는 동일)
   1: (d) => ({ ...d, version: 2 }),
+  // v2 → v3: 인원(colony) 추가, 세션의 daysLeft → prep 상태(공병 노동력 포함)
+  2: (d) => {
+    const colony = defaultColonyData();
+    const out: Raw = { ...d, version: 3, colony };
+    if ('phase' in d) {
+      const labor = colony.roles.engineer.count * 7;
+      out.prep = { daysLeft: typeof d.daysLeft === 'number' ? d.daysLeft : 7, labor, laborMax: labor, lootDone: true };
+      delete out.daysLeft;
+    }
+    return out;
+  },
 };
 
 function migrate<T>(raw: unknown): T | null {
