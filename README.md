@@ -1,43 +1,64 @@
-# wallHero
+# 🏰 wallHero
 
-성벽 위의 영웅이 몰려오는 적을 막아내는 모바일 성벽 방어 게임 (TypeScript + Canvas, PWA).
+성벽 위의 영웅이 되어 **7일 동안 준비**하고, **직접 조준해서** 몰려오는 적을 막아내는 모바일 성벽 방어 게임.
+TypeScript + Canvas 2D, 런타임 라이브러리 없이 만들었고, PWA로 폰에 설치해서 오프라인으로 플레이합니다.
 
-기획 내용은 [DESIGN.md](DESIGN.md)를 참고하세요.
+<p>
+  <img src="docs/screenshots/03-prep-placing.png" width="30%" alt="준비 단계">
+  <img src="docs/screenshots/04-battle.png" width="30%" alt="전투">
+  <img src="docs/screenshots/06-dragon-hallucination.png" width="30%" alt="드래곤과 헛것">
+</p>
+
+## 특징
+
+- **준비 단계 7일**: 수리, 바리케이드·가시밭, 포탑 설치, 휴식, 스킬 강화. 행동마다 시간이 흐릅니다.
+- **직접 조준**: 스와이프로 조준경을 움직이고, 스킬 버튼으로 조준경에 발사합니다.
+- **지상/공중 구분**: 공중 유닛은 장애물을 무시하고 포탑을 먼저 노립니다. 땅에 닿는 공격은 공중에 맞지 않습니다.
+- **정신력과 헛것**: 정신력이 떨어지면 가짜 적이 보이고 조준이 흔들립니다.
+- **수천 마리**: 오브젝트 풀, 공간 분할, 배치 렌더링으로 모바일 60fps를 목표로 합니다.
 
 ## 실행
 
 ```bash
 npm install
-npm run dev      # 개발 서버 (같은 Wi-Fi의 폰에서도 접속 가능)
-npm run build    # dist/ 폴더로 빌드
+npm run dev      # http://localhost:5173 (같은 Wi-Fi의 폰은 Network 주소로)
+npm run build    # dist/ 로 빌드
 npm run preview  # 빌드 결과 미리보기
 ```
 
 PC 조작: 방향키/WASD로 조준, 숫자 1~6으로 스킬, Esc로 일시정지.
 
-## 폰에 설치 (GitHub Pages + PWA)
+## 폰에 설치 (오프라인 플레이)
 
-1. GitHub 레포 **Settings → Pages → Source** 를 **GitHub Actions** 로 설정 (최초 1회)
-2. `main` 브랜치에 push 하면 `.github/workflows/deploy.yml` 이 자동으로 빌드·배포
-3. 폰 Chrome에서 `https://<계정>.github.io/wallHero/` 접속 → 메뉴 → **홈 화면에 추가**
-4. 이후 비행기 모드에서도 실행됨 (서비스 워커가 게임 파일을 캐시)
+1. 레포 **Settings → Pages → Source** 를 **GitHub Actions** 로 설정 (최초 1회)
+2. `main`에 push → 자동 빌드·배포
+3. 폰 Chrome에서 `https://<계정>.github.io/wallHero/` → 메뉴 → **홈 화면에 추가**
+4. 한 번 실행한 뒤에는 비행기 모드에서도 실행됩니다
 
-새 버전을 올린 뒤에는 Wi-Fi에서 앱을 한 번 열었다 닫으면 다음 실행부터 반영됩니다.
+새 버전은 Wi-Fi에서 앱을 한 번 열었다 닫으면 다음 실행부터 반영됩니다.
 
-## 코드 구조
+## 문서
 
-| 파일 | 역할 |
+| 문서 | 내용 |
 |---|---|
-| `src/game.ts` | 게임 흐름(타이틀→브리핑→준비→전투→결과), 메인 루프 |
-| `src/world.ts` | 전투 시뮬레이션: 적 이동, 포탑, 투사체, 스킬, 보상, 헛것 |
-| `src/defs.ts` | **밸런스 데이터** (적·스킬·포탑·장애물·스테이지 수치) |
-| `src/hero.ts` | 주인공 수치(마나·스태미나·정신력), 성장, 강화 선택지 |
-| `src/prep.ts` | 준비 단계 7일 시간 시스템과 행동 목록 |
-| `src/render.ts` | Canvas 렌더링 (같은 종류 적을 한 번에 그리는 배치 렌더링) |
-| `src/ui.ts` | 하단 버튼, 모달, 토스트 (DOM) |
-| `src/input.ts` | 터치 스와이프·탭, 키보드 입력 |
-| `src/pool.ts` | 오브젝트 풀 (GC 렉 방지) |
-| `src/grid.ts` | 공간 분할 그리드 (근처 적 빠르게 찾기) |
-| `src/save.ts` | localStorage 저장/불러오기 |
-| `sw-template.js` | 서비스 워커 (빌드 시 `dist/sw.js` 생성) |
-| `scripts/make-icons.mjs` | 앱 아이콘 PNG 생성 |
+| [docs/decisions.md](docs/decisions.md) | 기획 과정에서 내린 결정과 그 이유 |
+| [docs/gameArchitecture.md](docs/gameArchitecture.md) | 게임 규칙과 수치 (스킬, 적, 시설, 스테이지, 성장) |
+| [docs/techArchitecture.md](docs/techArchitecture.md) | 코드 구조, 최적화, 빌드·배포, 앱 포팅 |
+
+## 코드 한눈에 보기
+
+```
+src/
+  game.ts      게임 흐름(상태 머신) + 메인 루프
+  world.ts     전투 시뮬레이션 (DOM 없음, Node에서도 실행 가능)
+  prep.ts      준비 단계 7일 시간 시스템
+  defs.ts      ★ 밸런스 수치는 전부 여기
+  hero.ts      주인공 수치, 성장, 강화 선택지
+  entities.ts  적·투사체 등 데이터 클래스
+  render.ts    Canvas 렌더링
+  ui.ts        버튼·모달 (DOM)
+  input.ts     터치·키보드
+  pool.ts      오브젝트 풀
+  grid.ts      공간 분할 그리드
+  save.ts      저장
+```
